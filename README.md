@@ -62,7 +62,7 @@ gradle :app:assembleDebug
 
 Upstream: https://github.com/ggml-org/llama.cpp (maintained app fork: https://github.com/LumiaChuu/llama.cpp)
 
-Pinned commit: 08c00f2becc85024ef5cb4d705e402bf9a65b0a0
+Pinned fork commit: 7ef6568ef61898d2f8bef6829a569f903143892e (based on upstream 08c00f2becc85024ef5cb4d705e402bf9a65b0a0)
 
 The app consumes the upstream Android library in examples/llama.android/lib. Its public Kotlin API currently exposes model loading, one system prompt immediately after loading, token streaming, benchmark, and cleanup. It does not expose public controls for context size, thread count, or sampling temperature; those UI controls are intentionally not presented as functional.
 
