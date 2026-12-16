@@ -25,6 +25,14 @@ android {
         compose = true
     }
 
+    // Keep native libraries in the APK in the legacy extracted layout required
+    // by the GGML backend's runtime dlopen scanning.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
