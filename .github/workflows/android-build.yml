@@ -58,7 +58,7 @@ jobs:
 
           # aapt may render a compiled Android boolean as "true" or 0xffffffff.
           # Accept both encodings, but fail if the attribute is absent or false.
-          if ! grep -Eiq 'extractNativeLibs.*(=true|=0xffffffff)' <<< "$MANIFEST_XML"; then
+          if ! grep -Eiq 'extractNativeLibs.*(true|0xffffffff)' <<< "$MANIFEST_XML"; then
             echo "::error::APK manifest must set android:extractNativeLibs=true for GGML backend dlopen scanning"
             exit 1
           fi
