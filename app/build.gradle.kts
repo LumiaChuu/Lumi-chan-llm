@@ -21,6 +21,16 @@ android {
         }
     }
 
+    // GGML_BACKEND_DL loads CPU backend variants with dlopen() from
+    // ApplicationInfo.nativeLibraryDir. Keep JNI libraries extracted on disk
+    // instead of loading them directly from the APK, where that directory can
+    // otherwise be empty on modern Android versions.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     buildFeatures {
         compose = true
     }
