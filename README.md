@@ -60,7 +60,7 @@ gradle :app:assembleDebug
 
 ## llama.cpp revision
 
-Upstream: https://github.com/ggml-org/llama.cpp
+Upstream: https://github.com/ggml-org/llama.cpp (maintained app fork: https://github.com/LumiaChuu/llama.cpp)
 
 Pinned commit: 08c00f2becc85024ef5cb4d705e402bf9a65b0a0
 
@@ -88,7 +88,7 @@ The app consumes the upstream Android library in examples/llama.android/lib. Its
 - The **Export Logs** action in the top bar exports the report through Android's document picker.
 - Reports include exception details, device/Android metadata, available memory, and model filename/size. Chat messages, user prompts, and full model paths are not recorded.
 - Reports are capped at approximately 512 KiB and rotated by truncating the previous log when the cap is exceeded.
-- Raw native `llama.cpp` Logcat output is not included yet; capturing that requires extending the pinned upstream Android binding's native logging callback.
+- Native `llama.cpp` model-load diagnostics are captured separately in `filesDir/diagnostics/llama-native.log` and included in exports. Capture is limited to model loading, capped at approximately 512 KiB, and local filesystem paths are redacted.
 
 ## Privacy
 

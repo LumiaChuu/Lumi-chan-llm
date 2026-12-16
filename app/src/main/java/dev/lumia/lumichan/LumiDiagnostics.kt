@@ -72,16 +72,24 @@ internal object LumiDiagnostics {
 
     fun export(context: Context, destination: Uri) {
         synchronized(lock) {
-            val source = logFile(context)
+            val appLog = logFile(context)
+            val nativeLog = File(File(context.filesDir, DIRECTORY_NAME), "llama-native.log")
             context.contentResolver.openOutputStream(destination)?.bufferedWriter()?.use { writer ->
-                if (source.exists()) {
-                    source.bufferedReader().use { reader -> reader.copyTo(writer) }
+                if (appLog.exists()) {
+                    writer.appendLine("===== App diagnostics =====")
+                    appLog.bufferedReader().use { it.copyTo(writer) }
                 } else {
-                    writer.appendLine("No diagnostic events have been recorded yet.")
+                    writer.appendLine("No app-side diagnostic events have been recorded yet.")
                 }
                 writer.appendLine()
-                writer.appendLine("Note: this report contains app-side errors and runtime metadata.")
-                writer.appendLine("Raw native llama.cpp Logcat output is not included in this export.")
+                writer.appendLine("===== llama.cpp model-load diagnostics =====")
+                if (nativeLog.exists()) {
+                    nativeLog.bufferedReader().use { it.copyTo(writer) }
+                } else {
+                    writer.appendLine("No native model-load diagnostics have been recorded yet.")
+                }
+                writer.appendLine()
+                writer.appendLine("Native logs are captured only during model loading; inference prompts are not included.")
             } ?: error("Tidak dapat membuka tujuan ekspor.")
         }
     }
