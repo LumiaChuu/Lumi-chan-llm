@@ -156,7 +156,8 @@ private fun LumiChatScreen() {
                     generationJob = null
                     isGenerating = false
 
-                    // cleanUp unloads a ready model and resets an upstream Error state.
+                    // Do not advertise the previous model as ready after unload begins.
+                    loadedModelPath = null
                     runtime.unloadModel()
                     runtime.loadModel(file.absolutePath, systemPrompt)
                     loadedModelPath = file.absolutePath
@@ -368,16 +369,21 @@ private fun LumiChatScreen() {
                         val path = loadedModelPath
                         if (path != null && engine != null) {
                             isModelReady = false
+                            isModelBusy = true
                             status = "Memuat ulang system prompt…"
                             scope.launch {
-                                runCatching {
+                                try {
                                     engine.unloadModel()
                                     engine.loadModel(path, systemPrompt)
-                                }.onSuccess {
+                                    loadedModelPath = path
                                     isModelReady = true
                                     status = "Model aktif · system prompt diperbarui"
-                                }.onFailure { error ->
-                                    status = "Gagal menerapkan prompt: ${error.message}"
+                                } catch (error: Exception) {
+                                    loadedModelPath = null
+                                    isModelReady = false
+                                    status = "Gagal menerapkan prompt: ${error.message ?: error.javaClass.simpleName}"
+                                } finally {
+                                    isModelBusy = false
                                 }
                             }
                         }
