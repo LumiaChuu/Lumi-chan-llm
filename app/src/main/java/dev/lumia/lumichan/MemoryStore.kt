@@ -20,9 +20,9 @@ internal data class LumiMemory(
 /**
  * User-curated, app-private long-term memory.
  *
- * Memories are never extracted or saved automatically in v1. This avoids
- * silently retaining sensitive information; the user explicitly adds and
- * removes every entry. Writes use AtomicFile for crash-safe replacement.
+ * Memories are saved only after an explicit user request to remember something.
+ * This avoids silently retaining sensitive information; the user can still
+ * review and remove entries. Writes use AtomicFile for crash-safe replacement.
  */
 internal class MemoryStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "lumi_memories.json"))
@@ -96,9 +96,9 @@ internal class MemoryStore(context: Context) {
      */
     fun extractExplicitRequest(text: String): LumiMemory? {
         val patterns = listOf(
-            Regex("(?i)^\\\\s*(?:tolong\\\\s+)?(?:ingat(?:lah)?(?:\\\\s+bahwa)?|catat(?:lah)?(?:\\\\s+bahwa)?)\\\\s*[:,-]?\\\\s*(.+)$"),
-            Regex("(?i)^\\\\s*(?:please\\\\s+)?remember(?:\\\\s+that)?\\\\s*[:,-]?\\\\s*(.+)$"),
-            Regex("(?i)^\\\\s*save\\\\s+(?:this\\\\s+)?memory\\\\s*[:,-]?\\\\s*(.+)$")
+            Regex("(?i)^\\s*(?:tolong\\s+)?(?:ingat(?:lah)?(?:\\s+bahwa)?|catat(?:lah)?(?:\\s+bahwa)?)\\s*[:,-]?\\s*(.+)$"),
+            Regex("(?i)^\\s*(?:please\\s+)?remember(?:\\s+that)?\\s*[:,-]?\\s*(.+)$"),
+            Regex("(?i)^\\s*save\\s+(?:this\\s+)?memory\\s*[:,-]?\\s*(.+)$")
         )
         val content = patterns.firstNotNullOfOrNull { pattern ->
             pattern.matchEntire(text.trim())?.groupValues?.getOrNull(1)
@@ -134,7 +134,7 @@ internal class MemoryStore(context: Context) {
     }
 
     private fun normalizeForDeduplication(value: String): String =
-        value.lowercase(Locale.ROOT).replace(Regex("[^\\\\p{L}\\\\p{N}]+"), " ").trim()
+        value.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
     /**
      * Lightweight lexical retrieval: bounded, deterministic and does not
