@@ -63,6 +63,18 @@ jobs:
             exit 1
           fi
 
+      - name: Verify packaged GGML CPU backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          REQUIRED_LIB="lib/arm64-v8a/libggml-cpu-android_armv8.0_1.so"
+          if ! unzip -Z1 "$APK" | grep -Fxq "$REQUIRED_LIB"; then
+            echo "::error::APK is missing the GGML ARM64 CPU backend: $REQUIRED_LIB"
+            exit 1
+          fi
+          echo "Verified packaged GGML backend: $REQUIRED_LIB"
+
       - name: Verify packaged arm64 JNI exports
         shell: bash
         run: |
