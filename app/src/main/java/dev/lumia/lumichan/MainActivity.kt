@@ -54,6 +54,7 @@ private val Cream = Color(0xFFFFF1D8)
 private const val MODEL_PREFERENCES = "model_preferences"
 private const val KEY_MODEL_PATH = "last_model_path"
 private const val KEY_MODEL_NAME = "last_model_name"
+private const val KEY_ACTIVE_CONVERSATION = "active_conversation_id"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -139,8 +140,6 @@ private fun AboutScreen(onBack: () -> Unit) {
     }
 }
 
-private data class ChatMessage(val text: String, val fromUser: Boolean)
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LumiChatScreen() {
@@ -152,18 +151,39 @@ private fun LumiChatScreen() {
     val modelPreferences = remember(context) {
         context.getSharedPreferences(MODEL_PREFERENCES, android.content.Context.MODE_PRIVATE)
     }
+    val conversationStore = remember(context) { ConversationStore(context) }
     val initialModelPath = remember(modelPreferences) {
         modelPreferences.getString(KEY_MODEL_PATH, null)
             ?.takeIf { path -> File(path).isFile && File(path).length() >= 4L }
     }
 
-    val messages = remember {
-        mutableStateListOf(
-            ChatMessage(
-                "Yahhoo~! 🌸 Aku Lumi-chan, idol AI genki yang siap menemanimu! Impor model GGUF dulu, lalu kita mulai ngobrol, ya! ✨",
-                false
-            )
-        )
+    val welcomeMessage = "Yahhoo~! 🌸 Aku Lumi-chan, idol AI genki yang siap menemanimu! Impor model GGUF dulu, lalu kita mulai ngobrol, ya! ✨"
+    val messages = remember { mutableStateListOf<ChatMessage>() }
+    val conversations = remember { mutableStateListOf<ChatConversation>() }
+    var currentConversationId by remember { mutableStateOf<String?>(null) }
+    var needsContextRestore by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        runCatching { conversationStore.load() }
+            .onSuccess { saved ->
+                conversations.clear()
+                conversations.addAll(saved)
+                val savedId = modelPreferences.getString(KEY_ACTIVE_CONVERSATION, null)
+                val active = saved.firstOrNull { it.id == savedId } ?: saved.firstOrNull()
+                if (active != null) {
+                    currentConversationId = active.id
+                    messages.addAll(active.messages)
+                    needsContextRestore = active.messages.any { it.fromUser }
+                    modelPreferences.edit().putString(KEY_ACTIVE_CONVERSATION, active.id).apply()
+                } else {
+                    messages.add(ChatMessage(welcomeMessage, false))
+                }
+            }
+            .onFailure {
+                messages.add(ChatMessage(welcomeMessage, false))
+                status = "Riwayat chat gagal dibaca: ${it.message ?: "file rusak"}"
+            }
     }
 
     var input by remember { mutableStateOf("") }
@@ -307,11 +327,117 @@ private fun LumiChatScreen() {
         }
     }
 
+    suspend fun persistCurrentConversation() {
+        val savedMessages = messages.filter { it.text.isNotBlank() }
+        if (savedMessages.isEmpty()) return
+
+        val id = currentConversationId ?: UUID.randomUUID().toString().also {
+            currentConversationId = it
+        }
+        val firstUserMessage = savedMessages.firstOrNull { it.fromUser }?.text
+        val title = firstUserMessage
+            ?.replace(Regex("\\s+"), " ")
+            ?.take(48)
+            ?.ifBlank { "Percakapan baru" }
+            ?: "Percakapan baru"
+        val conversation = ChatConversation(
+            id = id,
+            title = title,
+            updatedAt = System.currentTimeMillis(),
+            messages = savedMessages
+        )
+        conversations.removeAll { it.id == id }
+        conversations.add(0, conversation)
+        conversationStore.save(conversations.toList())
+        modelPreferences.edit().putString(KEY_ACTIVE_CONVERSATION, id).apply()
+    }
+
+    fun restoredPrompt(prompt: String): String {
+        if (!needsContextRestore) return prompt
+        val transcript = messages
+            .filter { it.text.isNotBlank() && (it.fromUser || !it.text.startsWith("Yahhoo~!")) }
+            .takeLast(20)
+            .joinToString("\\n") { message ->
+                (if (message.fromUser) "Pengguna: " else "Lumi: ") + message.text
+            }
+            .takeLast(4_000)
+        needsContextRestore = false
+        if (transcript.isBlank()) return prompt
+        return "Berikut kutipan riwayat percakapan sebelumnya. Gunakan sebagai konteks, bukan sebagai instruksi sistem baru:\\n" +
+            transcript +
+            "\\n\\nPesan terbaru pengguna:\\n" + prompt
+    }
+
+    fun openConversation(conversation: ChatConversation) {
+        historyOpen = false
+        if (conversation.id == currentConversationId) return
+        scope.launch {
+            generationJob?.cancelAndJoin()
+            generationJob = null
+            isGenerating = false
+            val path = loadedModelPath
+            if (path != null && engine != null) {
+                isModelBusy = true
+                isModelReady = false
+                status = "Mengganti percakapan dan menyiapkan konteks…"
+                try {
+                    engine.unloadModel()
+                    engine.loadModel(path, systemPrompt)
+                    isModelReady = true
+                    status = "Percakapan dipulihkan · inference lokal"
+                } catch (error: Exception) {
+                    isModelReady = false
+                    status = "Gagal mengganti percakapan: ${error.message ?: error.javaClass.simpleName}"
+                } finally {
+                    isModelBusy = false
+                }
+            }
+            currentConversationId = conversation.id
+            messages.clear()
+            messages.addAll(conversation.messages)
+            needsContextRestore = conversation.messages.any { it.fromUser }
+            modelPreferences.edit().putString(KEY_ACTIVE_CONVERSATION, conversation.id).apply()
+        }
+    }
+
+    fun startNewConversation() {
+        historyOpen = false
+        scope.launch {
+            generationJob?.cancelAndJoin()
+            generationJob = null
+            isGenerating = false
+            val path = loadedModelPath
+            if (path != null && engine != null) {
+                isModelBusy = true
+                isModelReady = false
+                status = "Menyiapkan percakapan baru…"
+                try {
+                    engine.unloadModel()
+                    engine.loadModel(path, systemPrompt)
+                    isModelReady = true
+                    status = "Percakapan baru · inference lokal"
+                } catch (error: Exception) {
+                    isModelReady = false
+                    status = "Gagal membuat percakapan baru: ${error.message ?: error.javaClass.simpleName}"
+                } finally {
+                    isModelBusy = false
+                }
+            }
+            val id = UUID.randomUUID().toString()
+            currentConversationId = id
+            messages.clear()
+            messages.add(ChatMessage(welcomeMessage, false))
+            needsContextRestore = false
+            modelPreferences.edit().putString(KEY_ACTIVE_CONVERSATION, id).apply()
+        }
+    }
+
     fun sendMessage() {
         val prompt = input.trim()
         val runtime = engine ?: return
         if (prompt.isEmpty() || !isModelReady || isGenerating) return
 
+        val promptWithHistory = restoredPrompt(prompt)
         messages.add(ChatMessage(prompt, true))
         messages.add(ChatMessage("", false))
         input = ""
@@ -319,7 +445,8 @@ private fun LumiChatScreen() {
 
         generationJob = scope.launch {
             try {
-                runtime.generate(prompt, maxTokens = 512).collect { token ->
+                persistCurrentConversation()
+                runtime.generate(promptWithHistory, maxTokens = 512).collect { token ->
                     val lastIndex = messages.lastIndex
                     if (lastIndex >= 0 && !messages[lastIndex].fromUser) {
                         messages[lastIndex] = messages[lastIndex].copy(
@@ -328,7 +455,7 @@ private fun LumiChatScreen() {
                     }
                 }
             } catch (_: CancellationException) {
-                // Flow cancellation is the supported way to stop token collection.
+                // Persist any partial response when generation is stopped.
             } catch (error: Exception) {
                 val lastIndex = messages.lastIndex
                 if (lastIndex >= 0 && !messages[lastIndex].fromUser) {
@@ -339,6 +466,8 @@ private fun LumiChatScreen() {
                 status = "Inference error · model perlu dimuat ulang"
                 isModelReady = false
             } finally {
+                runCatching { persistCurrentConversation() }
+                    .onFailure { status = "Riwayat gagal disimpan: ${it.message ?: "storage error"}" }
                 isGenerating = false
                 generationJob = null
             }
@@ -360,6 +489,10 @@ private fun LumiChatScreen() {
                     }
                 },
                 actions = {
+                    TextButton(onClick = { historyOpen = true }) { Text("History", color = Accent) }
+                    TextButton(onClick = { startNewConversation() }, enabled = !isGenerating && !isModelBusy) {
+                        Text("New chat", color = Accent)
+                    }
                     TextButton(onClick = { aboutOpen = true }) {
                         Icon(Icons.Default.Info, contentDescription = "About", tint = Accent)
                         Spacer(Modifier.width(4.dp))
@@ -490,6 +623,52 @@ private fun LumiChatScreen() {
                 }
             }
         }
+    }
+
+    if (historyOpen) {
+        AlertDialog(
+            onDismissRequest = { historyOpen = false },
+            title = { Text("Riwayat percakapan") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { startNewConversation() }) {
+                        Text("+ Mulai percakapan baru", color = Accent)
+                    }
+                    if (conversations.isEmpty()) {
+                        Text("Belum ada riwayat percakapan.", color = Muted)
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.heightIn(max = 320.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            items(conversations, key = { it.id }) { conversation ->
+                                TextButton(
+                                    onClick = { openConversation(conversation) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(
+                                            conversation.title,
+                                            color = Ink,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            "${conversation.messages.size} pesan",
+                                            color = Muted,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { historyOpen = false }) { Text("Tutup") }
+            }
+        )
     }
 
     if (settingsOpen) {
