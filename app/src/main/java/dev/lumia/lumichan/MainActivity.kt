@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,7 +25,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -45,8 +48,11 @@ class MainActivity : ComponentActivity() {
 private fun LumiTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Accent, background = Background, surface = Panel,
-            onBackground = Color.White, onSurface = Color.White
+            primary = Accent,
+            background = Background,
+            surface = Panel,
+            onBackground = Color.White,
+            onSurface = Color.White
         ),
         content = content
     )
@@ -59,32 +65,57 @@ private data class ChatMessage(val text: String, val fromUser: Boolean)
 private fun LumiChatScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val engine = remember(context) {
+        runCatching { LlamaCppEngine(context) }.getOrNull()
+    }
+
+    DisposableEffect(engine) {
+        onDispose { runCatching { engine?.close() } }
+    }
+
     val messages = remember {
         mutableStateListOf(
             ChatMessage(
-                "Hai! Aku Lumi-chan. Impor model GGUF lokal untuk menyiapkan sesi AI. " +
-                    "Runtime inference native belum tersedia pada scaffold ini.",
+                "Hai! Aku Lumi-chan. Impor model GGUF untuk memulai chat AI sepenuhnya di perangkat ini.",
                 false
             )
         )
     }
+
     var input by remember { mutableStateOf("") }
     var modelName by remember { mutableStateOf<String?>(null) }
-    var status by remember { mutableStateOf("Inference engine belum dikonfigurasi") }
-    var systemPrompt by remember {
-        mutableStateOf("You are Lumi-chan, a helpful multilingual assistant. Follow the user's custom personality instructions.")
+    var loadedModelPath by remember { mutableStateOf<String?>(null) }
+    var isModelReady by remember { mutableStateOf(false) }
+    var isGenerating by remember { mutableStateOf(false) }
+    var generationJob by remember { mutableStateOf<Job?>(null) }
+    var status by remember {
+        mutableStateOf(
+            if (engine == null) "Native runtime gagal diinisialisasi"
+            else "Native runtime siap · belum ada model"
+        )
     }
-    var temperature by remember { mutableFloatStateOf(0.7f) }
-    var contextSize by remember { mutableFloatStateOf(2048f) }
+    var systemPrompt by remember {
+        mutableStateOf(
+            "You are Lumi-chan, a helpful multilingual assistant. " +
+                "Follow the user's custom personality instructions."
+        )
+    }
     var settingsOpen by remember { mutableStateOf(false) }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
+                isModelReady = false
                 status = "Mengimpor model…"
-                runCatching {
+
+                val imported = runCatching {
                     withContext(Dispatchers.IO) {
-                        val destination = File(context.filesDir, "models/${System.currentTimeMillis()}-model.gguf")
+                        val destination = File(
+                            context.filesDir,
+                            "models/${System.currentTimeMillis()}-model.gguf"
+                        )
                         destination.parentFile?.mkdirs()
                         context.contentResolver.openInputStream(uri).use { source ->
                             requireNotNull(source) { "Tidak dapat membuka file." }
@@ -92,12 +123,65 @@ private fun LumiChatScreen() {
                         }
                         destination
                     }
-                }.onSuccess { file ->
+                }
+
+                imported.onSuccess { file ->
                     modelName = file.name
-                    status = "Model tersimpan lokal · engine belum aktif"
+                    status = "Memuat model ke llama.cpp…"
+
+                    runCatching {
+                        requireNotNull(engine) {
+                            "Native runtime tidak berhasil dimuat. Periksa logcat."
+                        }.loadModel(file.absolutePath, systemPrompt)
+                    }.onSuccess {
+                        loadedModelPath = file.absolutePath
+                        isModelReady = true
+                        status = "Model aktif · inference lokal"
+                    }.onFailure { error ->
+                        loadedModelPath = null
+                        status = "Gagal memuat model: ${error.message ?: error.javaClass.simpleName}"
+                    }
                 }.onFailure { error ->
                     status = "Impor gagal: ${error.message ?: "unknown error"}"
                 }
+            }
+        }
+    }
+
+    fun sendMessage() {
+        val prompt = input.trim()
+        val runtime = engine ?: return
+        if (prompt.isEmpty() || !isModelReady || isGenerating) return
+
+        messages.add(ChatMessage(prompt, true))
+        messages.add(ChatMessage("", false))
+        input = ""
+        isGenerating = true
+
+        generationJob = scope.launch {
+            try {
+                runtime.generate(prompt, maxTokens = 512).collect { token ->
+                    val lastIndex = messages.lastIndex
+                    if (lastIndex >= 0 && !messages[lastIndex].fromUser) {
+                        messages[lastIndex] = messages[lastIndex].copy(
+                            text = messages[lastIndex].text + token
+                        )
+                    }
+                }
+            } catch (_: CancellationException) {
+                // Flow cancellation is the supported way to stop token collection.
+            } catch (error: Exception) {
+                val lastIndex = messages.lastIndex
+                if (lastIndex >= 0 && !messages[lastIndex].fromUser) {
+                    messages[lastIndex] = messages[lastIndex].copy(
+                        text = "Inference error: ${error.message ?: error.javaClass.simpleName}"
+                    )
+                }
+                status = "Inference error · model perlu dimuat ulang"
+                isModelReady = false
+            } finally {
+                isGenerating = false
+                generationJob = null
             }
         }
     }
@@ -109,10 +193,16 @@ private fun LumiChatScreen() {
                 title = {
                     Column {
                         Text("Lumi-chan", fontWeight = FontWeight.Bold)
-                        Text("LOCAL AI • PRIVATE BY DESIGN", color = Muted, fontSize = 10.sp)
+                        Text(
+                            "LOCAL AI • PRIVATE BY DESIGN",
+                            color = Muted,
+                            fontSize = 10.sp
+                        )
                     }
                 },
-                actions = { TextButton(onClick = { settingsOpen = true }) { Text("Settings") } },
+                actions = {
+                    TextButton(onClick = { settingsOpen = true }) { Text("Settings") }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Background)
             )
         },
@@ -123,28 +213,36 @@ private fun LumiChatScreen() {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }) {
-                        Icon(Icons.Default.AttachFile, contentDescription = "Import GGUF", tint = Accent)
+                    IconButton(
+                        onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }
+                    ) {
+                        Icon(
+                            Icons.Default.AttachFile,
+                            contentDescription = "Import GGUF",
+                            tint = Accent
+                        )
                     }
                     OutlinedTextField(
-                        value = input, onValueChange = { input = it },
-                        modifier = Modifier.weight(1f), placeholder = { Text("Message Lumi-chan…") },
+                        value = input,
+                        onValueChange = { input = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = {
+                            Text(if (isModelReady) "Message Lumi-chan…" else "Import a model first…")
+                        },
+                        enabled = isModelReady && !isGenerating,
                         maxLines = 4
                     )
                     FilledIconButton(
-                        enabled = input.isNotBlank(),
+                        enabled = if (isGenerating) true else input.isNotBlank() && isModelReady,
                         onClick = {
-                            val prompt = input.trim()
-                            if (prompt.isNotEmpty()) {
-                                messages.add(ChatMessage(prompt, true))
-                                messages.add(ChatMessage(
-                                    "Pesan diterima, tetapi inference belum aktif karena adapter llama.cpp native belum dipasang.",
-                                    false
-                                ))
-                                input = ""
-                            }
+                            if (isGenerating) generationJob?.cancel() else sendMessage()
                         }
-                    ) { Icon(Icons.Default.Send, contentDescription = "Send") }
+                    ) {
+                        Icon(
+                            if (isGenerating) Icons.Default.Stop else Icons.Default.Send,
+                            contentDescription = if (isGenerating) "Stop generation" else "Send"
+                        )
+                    }
                 }
             }
         }
@@ -158,23 +256,35 @@ private fun LumiChatScreen() {
                 colors = CardDefaults.cardColors(containerColor = Panel),
                 shape = RoundedCornerShape(18.dp)
             ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Spacer(Modifier.size(8.dp).background(Color(0xFFFFC857), CircleShape))
+                        Spacer(
+                            Modifier.size(8.dp).background(
+                                if (isModelReady) Color(0xFF63D69A) else Color(0xFFFFC857),
+                                CircleShape
+                            )
+                        )
                         Spacer(Modifier.width(8.dp))
                         Text(status, color = Muted, fontSize = 12.sp)
                     }
                     Text(modelName ?: "No model imported", fontWeight = FontWeight.SemiBold)
                     Button(
-                        onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) },
-                        modifier = Modifier.fillMaxWidth()
+                        onClick = {
+                            picker.launch(arrayOf("application/octet-stream", "*/*"))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !isGenerating
                     ) {
                         Icon(Icons.Default.AttachFile, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Import GGUF model")
+                        Text(if (isModelReady) "Switch GGUF model" else "Import GGUF model")
                     }
                 }
             }
+
             Text("Conversation", color = Muted, fontSize = 12.sp)
             LazyColumn(
                 Modifier.weight(1f).fillMaxWidth(),
@@ -183,13 +293,22 @@ private fun LumiChatScreen() {
                 items(messages) { message ->
                     Row(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start
+                        horizontalArrangement = if (message.fromUser) {
+                            Arrangement.End
+                        } else {
+                            Arrangement.Start
+                        }
                     ) {
                         Surface(
                             color = if (message.fromUser) Color(0xFF3C315A) else Panel,
                             shape = RoundedCornerShape(16.dp)
                         ) {
-                            Text(message.text, Modifier.padding(12.dp), color = Color.White, fontSize = 14.sp)
+                            Text(
+                                message.text.ifEmpty { if (isGenerating) "…" else "" },
+                                Modifier.padding(12.dp),
+                                color = Color.White,
+                                fontSize = 14.sp
+                            )
                         }
                     }
                 }
@@ -200,19 +319,46 @@ private fun LumiChatScreen() {
     if (settingsOpen) {
         AlertDialog(
             onDismissRequest = { settingsOpen = false },
-            title = { Text("Model & personality") },
+            title = { Text("Personality") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Custom system prompt")
-                    OutlinedTextField(systemPrompt, { systemPrompt = it }, minLines = 3)
-                    Text("Temperature: ${"%.1f".format(temperature)}")
-                    Slider(temperature, { temperature = it }, valueRange = 0f..1.5f)
-                    Text("Context length: ${contextSize.toInt()} tokens")
-                    Slider(contextSize, { contextSize = it }, valueRange = 1024f..4096f, steps = 2)
-                    Text("Controls become active when native inference is connected.", color = Muted, fontSize = 11.sp)
+                    OutlinedTextField(
+                        value = systemPrompt,
+                        onValueChange = { systemPrompt = it },
+                        minLines = 4
+                    )
+                    Text(
+                        "The current upstream Android binding uses its default sampling and context settings. " +
+                            "Custom temperature and context controls are not exposed by its public API yet.",
+                        color = Muted,
+                        fontSize = 11.sp
+                    )
                 }
             },
-            confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("Save") } }
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        settingsOpen = false
+                        val path = loadedModelPath
+                        if (path != null && engine != null) {
+                            isModelReady = false
+                            status = "Memuat ulang system prompt…"
+                            scope.launch {
+                                runCatching {
+                                    engine.unloadModel()
+                                    engine.loadModel(path, systemPrompt)
+                                }.onSuccess {
+                                    isModelReady = true
+                                    status = "Model aktif · system prompt diperbarui"
+                                }.onFailure { error ->
+                                    status = "Gagal menerapkan prompt: ${error.message}"
+                                }
+                            }
+                        }
+                    }
+                ) { Text("Save") }
+            }
         )
     }
 }
