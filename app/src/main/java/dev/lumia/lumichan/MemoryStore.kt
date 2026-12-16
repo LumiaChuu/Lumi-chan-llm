@@ -106,11 +106,11 @@ internal class MemoryStore(context: Context) {
 
         if (content.length !in 4..MAX_CONTENT_LENGTH) return null
         val normalized = content.lowercase(Locale.ROOT)
-        if (SENSITIVE_TERMS.any(normalized::contains)) return null
+        if (SENSITIVE_TERMS.any { term -> normalized.contains(term) }) return null
 
         val category = when {
-            PROJECT_TERMS.any(normalized::contains) -> "Proyek"
-            PREFERENCE_TERMS.any(normalized::contains) -> "Preferensi"
+            PROJECT_TERMS.any { term -> normalized.contains(term) } -> "Proyek"
+            PREFERENCE_TERMS.any { term -> normalized.contains(term) } -> "Preferensi"
             else -> "Personal"
         }
         return LumiMemory(
