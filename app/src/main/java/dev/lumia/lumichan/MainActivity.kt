@@ -105,6 +105,7 @@ private fun LumiChatScreen() {
         if (uri != null) {
             scope.launch {
                 val previousModelPath = loadedModelPath
+                val hadReadyModel = isModelReady
                 isModelReady = false
                 status = "Mengimpor model…"
 
@@ -122,6 +123,7 @@ private fun LumiChatScreen() {
                         destination
                     }
                 } catch (error: Exception) {
+                    isModelReady = hadReadyModel
                     status = "Impor gagal: ${error.message ?: "unknown error"}"
                     return@launch
                 }
