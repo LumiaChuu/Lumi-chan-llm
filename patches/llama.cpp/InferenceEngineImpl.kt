@@ -234,6 +234,11 @@ internal class InferenceEngineImpl private constructor(
             processUserPrompt(message, predictLength).let { result ->
                 if (result != 0) {
                     Log.e(TAG, "Failed to process user prompt: $result")
+                    _state.value = if (result == 3) {
+                        InferenceEngine.State.ModelReady
+                    } else {
+                        InferenceEngine.State.Error(IOException("Failed to process user prompt: $result"))
+                    }
                     return@flow
                 }
             }
