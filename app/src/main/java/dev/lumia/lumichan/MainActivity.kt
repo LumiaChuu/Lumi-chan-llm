@@ -26,12 +26,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
+import java.util.UUID
 
 private val Background = Color(0xFF10121B)
 private val Panel = Color(0xFF1B1E2B)
@@ -84,6 +87,7 @@ private fun LumiChatScreen() {
     var loadedModelPath by remember { mutableStateOf<String?>(null) }
     var isModelReady by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
+    var isModelBusy by remember { mutableStateOf(false) }
     var generationJob by remember { mutableStateOf<Job?>(null) }
     var status by remember {
         mutableStateOf(
@@ -102,48 +106,68 @@ private fun LumiChatScreen() {
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        if (uri != null) {
+        if (uri != null && !isModelBusy) {
             scope.launch {
                 val hadReadyModel = isModelReady
+                isModelBusy = true
                 isModelReady = false
-                status = "Mengimpor model…"
-
-                val file = try {
-                    withContext(Dispatchers.IO) {
-                        val destination = File(
-                            context.filesDir,
-                            "models/${System.currentTimeMillis()}-model.gguf"
-                        )
-                        destination.parentFile?.mkdirs()
-                        context.contentResolver.openInputStream(uri).use { source ->
-                            requireNotNull(source) { "Tidak dapat membuka file." }
-                            destination.outputStream().use { target -> source.copyTo(target) }
-                        }
-                        destination
-                    }
-                } catch (error: Exception) {
-                    isModelReady = hadReadyModel
-                    status = "Impor gagal: ${error.message ?: "unknown error"}"
-                    return@launch
-                }
-
-                modelName = file.name
-                status = "Memuat model ke llama.cpp…"
+                status = "Mengimpor dan memvalidasi GGUF…"
 
                 try {
+                    val file = withContext(Dispatchers.IO) {
+                        val modelDirectory = File(context.filesDir, "models").apply {
+                            check(isDirectory || mkdirs()) { "Tidak dapat membuat direktori model." }
+                        }
+                        val destination = File(modelDirectory, "${UUID.randomUUID()}.gguf")
+                        val temporary = File(modelDirectory, "${destination.name}.part")
+
+                        try {
+                            context.contentResolver.openInputStream(uri).use { source ->
+                                requireNotNull(source) { "Tidak dapat membuka file." }
+                                temporary.outputStream().use { target ->
+                                    source.copyTo(target)
+                                }
+                            }
+                            require(temporary.length() >= 4L) { "File terlalu kecil atau kosong." }
+                            val isGguf = FileInputStream(temporary).use { input ->
+                                val magic = ByteArray(4)
+                                input.read(magic) == 4 &&
+                                    magic.contentEquals(byteArrayOf(0x47, 0x47, 0x55, 0x46))
+                            }
+                            require(isGguf) { "File bukan GGUF yang valid (magic header tidak cocok)." }
+                            check(temporary.renameTo(destination)) {
+                                "Tidak dapat menyelesaikan penyalinan model."
+                            }
+                            destination
+                        } catch (error: Exception) {
+                            temporary.delete()
+                            destination.delete()
+                            throw error
+                        }
+                    }
+
+                    modelName = file.name
+                    status = "Menghentikan proses lama dan memuat model…"
+
                     val runtime = requireNotNull(engine) {
                         "Native runtime tidak berhasil dimuat. Periksa logcat."
                     }
-                    // cleanUp is also required to reset an upstream Error state
-                    // after a previous model failed to load.
+                    generationJob?.cancelAndJoin()
+                    generationJob = null
+                    isGenerating = false
+
+                    // Do not advertise the previous model as ready after unload begins.
+                    loadedModelPath = null
                     runtime.unloadModel()
                     runtime.loadModel(file.absolutePath, systemPrompt)
                     loadedModelPath = file.absolutePath
                     isModelReady = true
                     status = "Model aktif · inference lokal"
                 } catch (error: Exception) {
-                    loadedModelPath = null
-                    status = "Gagal memuat model: ${error.message ?: error.javaClass.simpleName}"
+                    isModelReady = hadReadyModel && loadedModelPath != null
+                    status = "Gagal mengimpor/memuat model: ${error.message ?: error.javaClass.simpleName}"
+                } finally {
+                    isModelBusy = false
                 }
             }
         }
@@ -202,7 +226,7 @@ private fun LumiChatScreen() {
                     }
                 },
                 actions = {
-                    TextButton(onClick = { settingsOpen = true }) { Text("Settings") }
+                    TextButton(onClick = { settingsOpen = true }, enabled = !isGenerating && !isModelBusy) { Text("Settings") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Background)
             )
@@ -215,7 +239,8 @@ private fun LumiChatScreen() {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     IconButton(
-                        onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) }
+                        onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) },
+                        enabled = !isGenerating && !isModelBusy
                     ) {
                         Icon(
                             Icons.Default.AttachFile,
@@ -277,7 +302,7 @@ private fun LumiChatScreen() {
                             picker.launch(arrayOf("application/octet-stream", "*/*"))
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = !isGenerating
+                        enabled = !isGenerating && !isModelBusy
                     ) {
                         Icon(Icons.Default.AttachFile, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -344,16 +369,21 @@ private fun LumiChatScreen() {
                         val path = loadedModelPath
                         if (path != null && engine != null) {
                             isModelReady = false
+                            isModelBusy = true
                             status = "Memuat ulang system prompt…"
                             scope.launch {
-                                runCatching {
+                                try {
                                     engine.unloadModel()
                                     engine.loadModel(path, systemPrompt)
-                                }.onSuccess {
+                                    loadedModelPath = path
                                     isModelReady = true
                                     status = "Model aktif · system prompt diperbarui"
-                                }.onFailure { error ->
-                                    status = "Gagal menerapkan prompt: ${error.message}"
+                                } catch (error: Exception) {
+                                    loadedModelPath = null
+                                    isModelReady = false
+                                    status = "Gagal menerapkan prompt: ${error.message ?: error.javaClass.simpleName}"
+                                } finally {
+                                    isModelBusy = false
                                 }
                             }
                         }

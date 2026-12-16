@@ -3,15 +3,17 @@ package dev.lumia.lumichan
 import android.content.Context
 import com.arm.aichat.AiChat
 import com.arm.aichat.InferenceEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 /**
- * Adapter over the official llama.cpp Android binding.
+ * Adapter over the pinned llama.cpp Android binding.
  *
- * Native initialization is asynchronous inside the upstream library, so model
- * loading waits until its public state reports Initialized.
+ * The upstream cleanUp() API is synchronous and internally blocks while native
+ * resources are released, so it must never run on the main thread.
  */
 class LlamaCppEngine(context: Context) : LocalLlmEngine {
     private val engine = AiChat.getInferenceEngine(context.applicationContext)
@@ -28,22 +30,39 @@ class LlamaCppEngine(context: Context) : LocalLlmEngine {
     override fun generate(prompt: String, maxTokens: Int): Flow<String> {
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         require(maxTokens > 0) { "maxTokens must be greater than zero." }
-        // Cancelling collection cancels the upstream token Flow.
         return engine.sendUserPrompt(prompt, maxTokens)
     }
 
     override suspend fun unloadModel() {
-        val current = engine.state.value
-        if (current is InferenceEngine.State.Initialized) return
-
-        val settled = engine.state.first {
-            it is InferenceEngine.State.ModelReady ||
+        val settledState = withTimeout(STATE_TIMEOUT_MS) {
+            engine.state.first {
                 it is InferenceEngine.State.Initialized ||
-                it is InferenceEngine.State.Error
+                    it is InferenceEngine.State.ModelReady ||
+                    it is InferenceEngine.State.Error
+            }
         }
 
-        if (settled !is InferenceEngine.State.Initialized) {
-            engine.cleanUp()
+        when (settledState) {
+            is InferenceEngine.State.Initialized -> return
+            is InferenceEngine.State.ModelReady,
+            is InferenceEngine.State.Error -> {
+                // Upstream cleanUp() performs the actual unload/reset. Waiting
+                // for Initialized before calling it would deadlock forever.
+                withContext(Dispatchers.IO) {
+                    engine.cleanUp()
+                }
+            }
+            else -> error("Unexpected inference state: ${settledState.javaClass.simpleName}")
+        }
+
+        val finalState = withTimeout(UNLOAD_TIMEOUT_MS) {
+            engine.state.first {
+                it is InferenceEngine.State.Initialized ||
+                    it is InferenceEngine.State.Error
+            }
+        }
+        if (finalState is InferenceEngine.State.Error) {
+            throw finalState.exception
         }
     }
 
@@ -52,7 +71,7 @@ class LlamaCppEngine(context: Context) : LocalLlmEngine {
     }
 
     private suspend fun awaitInitialized() {
-        val state = withTimeout(INITIALIZATION_TIMEOUT_MS) {
+        val state = withTimeout(STATE_TIMEOUT_MS) {
             engine.state.first {
                 it is InferenceEngine.State.Initialized ||
                     it is InferenceEngine.State.Error
@@ -65,6 +84,7 @@ class LlamaCppEngine(context: Context) : LocalLlmEngine {
     }
 
     private companion object {
-        const val INITIALIZATION_TIMEOUT_MS = 60_000L
+        const val STATE_TIMEOUT_MS = 60_000L
+        const val UNLOAD_TIMEOUT_MS = 120_000L
     }
 }
