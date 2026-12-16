@@ -348,6 +348,7 @@ private fun LumiChatScreen() {
         )
         conversations.removeAll { it.id == id }
         conversations.add(0, conversation)
+        while (conversations.size > 100) conversations.removeAt(conversations.lastIndex)
         conversationStore.save(conversations.toList())
         modelPreferences.edit().putString(KEY_ACTIVE_CONVERSATION, id).apply()
     }
@@ -429,6 +430,8 @@ private fun LumiChatScreen() {
             messages.add(ChatMessage(welcomeMessage, false))
             needsContextRestore = false
             modelPreferences.edit().putString(KEY_ACTIVE_CONVERSATION, id).apply()
+            runCatching { persistCurrentConversation() }
+                .onFailure { status = "Riwayat gagal disimpan: ${it.message ?: "storage error"}" }
         }
     }
 
