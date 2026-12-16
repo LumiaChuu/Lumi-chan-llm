@@ -104,7 +104,6 @@ private fun LumiChatScreen() {
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                val previousModelPath = loadedModelPath
                 val hadReadyModel = isModelReady
                 isModelReady = false
                 status = "Mengimpor model…"
