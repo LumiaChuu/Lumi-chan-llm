@@ -102,7 +102,7 @@ internal class MemoryStore(context: Context) {
         )
         val content = patterns.firstNotNullOfOrNull { pattern ->
             pattern.matchEntire(text.trim())?.groupValues?.getOrNull(1)
-        }?.trim()?.trimEnd('.', '!', '?', ' ', '\\n') ?: return null
+        }?.trim()?.trimEnd('.', '!', '?') ?: return null
 
         if (content.length !in 4..MAX_CONTENT_LENGTH) return null
         val normalized = content.lowercase(Locale.ROOT)
