@@ -107,7 +107,7 @@ private fun LumiChatScreen() {
                 isModelReady = false
                 status = "Mengimpor model…"
 
-                val imported = runCatching {
+                val file = try {
                     withContext(Dispatchers.IO) {
                         val destination = File(
                             context.filesDir,
@@ -120,26 +120,24 @@ private fun LumiChatScreen() {
                         }
                         destination
                     }
+                } catch (error: Exception) {
+                    status = "Impor gagal: ${error.message ?: "unknown error"}"
+                    return@launch
                 }
 
-                imported.onSuccess { file ->
-                    modelName = file.name
-                    status = "Memuat model ke llama.cpp…"
+                modelName = file.name
+                status = "Memuat model ke llama.cpp…"
 
-                    runCatching {
-                        requireNotNull(engine) {
-                            "Native runtime tidak berhasil dimuat. Periksa logcat."
-                        }.loadModel(file.absolutePath, systemPrompt)
-                    }.onSuccess {
-                        loadedModelPath = file.absolutePath
-                        isModelReady = true
-                        status = "Model aktif · inference lokal"
-                    }.onFailure { error ->
-                        loadedModelPath = null
-                        status = "Gagal memuat model: ${error.message ?: error.javaClass.simpleName}"
-                    }
-                }.onFailure { error ->
-                    status = "Impor gagal: ${error.message ?: "unknown error"}"
+                try {
+                    requireNotNull(engine) {
+                        "Native runtime tidak berhasil dimuat. Periksa logcat."
+                    }.loadModel(file.absolutePath, systemPrompt)
+                    loadedModelPath = file.absolutePath
+                    isModelReady = true
+                    status = "Model aktif · inference lokal"
+                } catch (error: Exception) {
+                    loadedModelPath = null
+                    status = "Gagal memuat model: ${error.message ?: error.javaClass.simpleName}"
                 }
             }
         }
