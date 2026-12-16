@@ -429,10 +429,21 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processUserPrompt(
     LOGd("%s: User prompt received: \n%s", __func__, user_prompt);
     std::string formatted_user_prompt(user_prompt);
 
-    // Format user prompt if applicable
+    // Format user prompt if applicable. Never allow a template exception to
+    // escape a JNI boundary and abort the Android process.
     const bool has_chat_template = common_chat_templates_was_explicit(g_chat_templates.get());
     if (has_chat_template) {
-        formatted_user_prompt = chat_add_and_format(ROLE_USER, user_prompt);
+        try {
+            formatted_user_prompt = chat_add_and_format(ROLE_USER, user_prompt);
+        } catch (const std::exception & e) {
+            LOGe("%s: Chat template formatting failed: %s", __func__, e.what());
+            env->ReleaseStringUTFChars(juser_prompt, user_prompt);
+            return 4;
+        } catch (...) {
+            LOGe("%s: Chat template formatting failed with an unknown exception", __func__);
+            env->ReleaseStringUTFChars(juser_prompt, user_prompt);
+            return 4;
+        }
     }
     env->ReleaseStringUTFChars(juser_prompt, user_prompt);
 
