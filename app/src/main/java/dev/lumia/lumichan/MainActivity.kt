@@ -283,6 +283,7 @@ private fun LumiChatScreen() {
                     runtime.unloadModel()
                     runtime.loadModel(file.absolutePath, systemPrompt)
                     loadedModelPath = file.absolutePath
+                    needsContextRestore = messages.any { it.fromUser }
                     isModelReady = true
                     status = "Model aktif · inference lokal"
                 } catch (error: Exception) {
@@ -357,7 +358,7 @@ private fun LumiChatScreen() {
         val transcript = messages
             .filter { it.text.isNotBlank() && (it.fromUser || !it.text.startsWith("Yahhoo~!")) }
             .takeLast(20)
-            .joinToString("\\n") { message ->
+            .joinToString("\n") { message ->
                 (if (message.fromUser) "Pengguna: " else "Lumi: ") + message.text
             }
             .takeLast(4_000)
@@ -705,6 +706,7 @@ private fun LumiChatScreen() {
                                     engine.unloadModel()
                                     engine.loadModel(path, systemPrompt)
                                     loadedModelPath = path
+                                    needsContextRestore = messages.any { it.fromUser }
                                     isModelReady = true
                                     status = "Model aktif · system prompt diperbarui"
                                 } catch (error: Exception) {
