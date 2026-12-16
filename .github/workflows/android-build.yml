@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -47,33 +46,44 @@ jobs:
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace
 
-      - name: Verify native library extraction setting
+      - name: Verify static GGML CPU backend packaging
         shell: bash
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
-          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
-          MANIFEST_XML="$("$AAPT" dump xmltree "$APK" AndroidManifest.xml)"
-          echo "$MANIFEST_XML" | grep -i 'extractNativeLibs' || true
+          LIBS="$(unzip -Z1 "$APK")"
 
-          # aapt renders compiled Android booleans with a type annotation before 0xffffffff.
-          # Accept both encodings, but fail if the attribute is absent or false.
-          if ! grep -Eiq 'extractNativeLibs.*(true|0xffffffff)' <<< "$MANIFEST_XML"; then
-            echo "::error::APK manifest must set android:extractNativeLibs=true for GGML backend dlopen scanning"
+          if ! grep -Fxq "lib/arm64-v8a/libai-chat.so" <<< "$LIBS"; then
+            echo "::error::APK is missing the ARM64 JNI library"
             exit 1
           fi
 
-      - name: Verify packaged GGML CPU backend
+          if grep -Eq '^lib/arm64-v8a/libggml-cpu-.*\.so
+      - name: Verify packaged arm64 JNI exports
         shell: bash
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
-          REQUIRED_LIB="lib/arm64-v8a/libggml-cpu-android_armv8.0_1.so"
-          if ! unzip -Z1 "$APK" | grep -Fxq "$REQUIRED_LIB"; then
-            echo "::error::APK is missing the GGML ARM64 CPU backend: $REQUIRED_LIB"
+          LIB="/tmp/libai-chat-arm64.so"
+          unzip -p "$APK" lib/arm64-v8a/libai-chat.so > "$LIB"
+          LLVM_NM="$ANDROID_HOME/ndk/29.0.13113456/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          if ! "$LLVM_NM" -D --defined-only "$LIB" | grep -Fq 'Java_com_arm_aichat_internal_InferenceEngineImpl_init'; then
+            echo "::error::Packaged libai-chat.so does not export InferenceEngineImpl.init JNI symbol"
             exit 1
           fi
-          echo "Verified packaged GGML backend: $REQUIRED_LIB"
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: lumi-chan-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+ <<< "$LIBS"; then
+            echo "::error::Unexpected dynamic GGML CPU backend found in static-linking experiment"
+            exit 1
+          fi
+
+          echo "Verified: JNI library is packaged and no dynamic GGML CPU backend is required."
 
       - name: Verify packaged arm64 JNI exports
         shell: bash
