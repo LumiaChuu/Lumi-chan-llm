@@ -104,6 +104,7 @@ private fun LumiChatScreen() {
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
+                val previousModelPath = loadedModelPath
                 isModelReady = false
                 status = "Mengimpor model…"
 
@@ -129,9 +130,13 @@ private fun LumiChatScreen() {
                 status = "Memuat model ke llama.cpp…"
 
                 try {
-                    requireNotNull(engine) {
+                    val runtime = requireNotNull(engine) {
                         "Native runtime tidak berhasil dimuat. Periksa logcat."
-                    }.loadModel(file.absolutePath, systemPrompt)
+                    }
+                    if (previousModelPath != null) {
+                        runtime.unloadModel()
+                    }
+                    runtime.loadModel(file.absolutePath, systemPrompt)
                     loadedModelPath = file.absolutePath
                     isModelReady = true
                     status = "Model aktif · inference lokal"
