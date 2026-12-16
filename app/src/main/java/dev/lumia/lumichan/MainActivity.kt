@@ -29,6 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -67,10 +68,6 @@ private fun LumiChatScreen() {
     val scope = rememberCoroutineScope()
     val engine = remember(context) {
         runCatching { LlamaCppEngine(context) }.getOrNull()
-    }
-
-    DisposableEffect(engine) {
-        onDispose { runCatching { engine?.close() } }
     }
 
     val messages = remember {
