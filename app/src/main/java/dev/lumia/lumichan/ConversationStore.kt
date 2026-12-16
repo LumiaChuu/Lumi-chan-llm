@@ -31,7 +31,7 @@ internal class ConversationStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "conversations.json"))
 
     suspend fun load(): List<ChatConversation> = withContext(Dispatchers.IO) {
-        if (!file.baseFile.exists() && !file.baseFile.exists()) return@withContext emptyList()
+        if (!file.baseFile.exists()) return@withContext emptyList()
 
         try {
             val json = file.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
