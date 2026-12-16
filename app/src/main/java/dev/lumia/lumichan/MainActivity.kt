@@ -156,16 +156,17 @@ private fun LumiChatScreen() {
                     generationJob = null
                     isGenerating = false
 
-                    // Do not advertise the previous model as ready after unload begins.
                     loadedModelPath = null
                     runtime.unloadModel()
                     runtime.loadModel(file.absolutePath, systemPrompt)
                     loadedModelPath = file.absolutePath
                     isModelReady = true
                     status = "Model aktif · inference lokal"
+                    LumiDiagnostics.record(context, "Model load succeeded", modelFile = file)
                 } catch (error: Exception) {
                     isModelReady = hadReadyModel && loadedModelPath != null
                     status = "Gagal mengimpor/memuat model: ${error.message ?: error.javaClass.simpleName}"
+                    LumiDiagnostics.record(context, "Model import/load failed", error)
                 } finally {
                     isModelBusy = false
                 }
@@ -204,6 +205,7 @@ private fun LumiChatScreen() {
                 }
                 status = "Inference error · model perlu dimuat ulang"
                 isModelReady = false
+                LumiDiagnostics.record(context, "Inference failed", error)
             } finally {
                 isGenerating = false
                 generationJob = null
@@ -226,7 +228,11 @@ private fun LumiChatScreen() {
                     }
                 },
                 actions = {
-                    TextButton(onClick = { settingsOpen = true }, enabled = !isGenerating && !isModelBusy) { Text("Settings") }
+                    DebugLogExportButton(context, scope)
+                    TextButton(
+                        onClick = { settingsOpen = true },
+                        enabled = !isGenerating && !isModelBusy
+                    ) { Text("Settings") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Background)
             )
@@ -382,6 +388,7 @@ private fun LumiChatScreen() {
                                     loadedModelPath = null
                                     isModelReady = false
                                     status = "Gagal menerapkan prompt: ${error.message ?: error.javaClass.simpleName}"
+                                    LumiDiagnostics.record(context, "System prompt reload failed", error)
                                 } finally {
                                     isModelBusy = false
                                 }
