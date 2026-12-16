@@ -234,12 +234,17 @@ internal class InferenceEngineImpl private constructor(
             processUserPrompt(message, predictLength).let { result ->
                 if (result != 0) {
                     Log.e(TAG, "Failed to process user prompt: $result")
-                    _state.value = if (result == 3) {
-                        InferenceEngine.State.ModelReady
-                    } else {
-                        InferenceEngine.State.Error(IOException("Failed to process user prompt: $result"))
+                    if (result == 3) {
+                        // Oversized input is rejected without invalidating the loaded model.
+                        _state.value = InferenceEngine.State.ModelReady
+                        return@flow
                     }
-                    return@flow
+
+                    // Surface native formatting/decode failures to the caller instead of
+                    // completing an empty Flow and leaving the UI to look successful.
+                    val exception = IOException("Failed to process user prompt: $result")
+                    _state.value = InferenceEngine.State.Error(exception)
+                    throw exception
                 }
             }
 

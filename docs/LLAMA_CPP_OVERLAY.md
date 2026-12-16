@@ -24,6 +24,8 @@ The app's persona prompt follows this path:
 
 Gemma 3's chat format supports a leading system message: its template folds that content into the prefix of the first user turn. Therefore the app does not need a Gemma-specific prompt bypass or a hard-coded model-name check. The updated Lumi persona makes creator identity facts explicit and marks them as fixed character facts, while allowing fictional invention only inside explicitly fictional roleplay.
 
+The first-turn formatter must carry the stored `system` message into the same Jinja render as the first `user` message. It deliberately skips rendering a system-only prefix (some templates reject that input), but it must not drop the pending system message. A runtime guard checks that each pending system message's content appears in the complete first-turn rendering; if a template omits it, native generation is rejected and the Kotlin Flow surfaces the error to the UI instead of silently generating an un-persona-guided answer.
+
 A successful call to `setSystemPrompt` confirms that the prompt was accepted by the native binding; it does not guarantee that every model will follow every instruction. Creator identity and roleplay consistency must still be verified with on-device prompts after loading the target GGUF.
 
 ## Build

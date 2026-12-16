@@ -805,14 +805,14 @@ std::string common_chat_format_single(const struct common_chat_templates * tmpls
 
     std::string fmt_past_msg;
     // Some model templates (including Qwen3.5) require at least one user
-    // message and throw when applied to a system-only history. In that case
-    // there is no prior rendered prefix to diff against; render the complete
-    // history together with new_msg below instead.
+    // message and throw when applied to a system-only history. Preserve that
+    // history in the full render, but only render a separate prefix once a
+    // user message exists.
     const bool has_user_message = std::any_of(
             past_msg.begin(), past_msg.end(),
             [](const common_chat_msg & msg) { return msg.role == "user"; });
+    inputs.messages = past_msg;
     if (!past_msg.empty() && has_user_message) {
-        inputs.messages              = past_msg;
         inputs.add_generation_prompt = false;
         fmt_past_msg                 = common_chat_templates_apply(tmpls, inputs).prompt.str();
     }
@@ -825,6 +825,25 @@ std::string common_chat_format_single(const struct common_chat_templates * tmpls
     inputs.messages.push_back(new_msg);
     inputs.add_generation_prompt = add_ass;
     auto fmt_new_msg             = common_chat_templates_apply(tmpls, inputs).prompt.str();
+
+    // On the first user turn the system prompt must survive template rendering.
+    // Some templates fold it into the first user message (e.g. Gemma 3), so
+    // check for its content in the fully rendered prompt rather than expecting
+    // a standalone system turn. Never silently generate without persona data.
+    if (!has_user_message) {
+        for (const auto & msg : past_msg) {
+            if (msg.role != "system") {
+                continue;
+            }
+            const auto system_content = msg.render_content();
+            if (!system_content.empty() &&
+                fmt_new_msg.find(system_content) == std::string::npos) {
+                throw std::runtime_error(
+                        "Chat template omitted the initial system prompt; refusing to generate without persona instructions");
+            }
+        }
+    }
+
     // get the diff part
     ss << fmt_new_msg.substr(fmt_past_msg.size(), fmt_new_msg.size() - fmt_past_msg.size());
     return ss.str();
