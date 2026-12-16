@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
@@ -100,9 +104,12 @@ private fun AboutScreen(onBack: () -> Unit) {
                 modifier = Modifier.size(112.dp), shape = CircleShape, color = Sakura,
                 border = androidx.compose.foundation.BorderStroke(2.dp, Accent)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text("L", color = Accent, fontSize = 54.sp, fontWeight = FontWeight.Black)
-                }
+                Image(
+                    painter = painterResource(id = R.drawable.lumi),
+                    contentDescription = "Lumi-chan profile",
+                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                    contentScale = ContentScale.Crop
+                )
             }
             Text("Lumi-chan 🌸", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
             Text("Your cheerful little AI idol", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
