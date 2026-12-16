@@ -5,15 +5,22 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
@@ -36,10 +43,17 @@ import java.io.File
 import java.io.FileInputStream
 import java.util.UUID
 
-private val Background = Color(0xFF10121B)
-private val Panel = Color(0xFF1B1E2B)
-private val Accent = Color(0xFFAA91FF)
-private val Muted = Color(0xFF9CA3B8)
+private val Background = Color(0xFFFFF8F2)
+private val Panel = Color(0xFFFFEEF2)
+private val Accent = Color(0xFFD65F86)
+private val Muted = Color(0xFF936D7A)
+private val Ink = Color(0xFF49343D)
+private val Sakura = Color(0xFFFFD9E3)
+private val Cream = Color(0xFFFFF1D8)
+
+private const val MODEL_PREFERENCES = "model_preferences"
+private const val KEY_MODEL_PATH = "last_model_path"
+private const val KEY_MODEL_NAME = "last_model_name"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,15 +65,78 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LumiTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = darkColorScheme(
+        colorScheme = lightColorScheme(
             primary = Accent,
+            secondary = Color(0xFFB77B53),
             background = Background,
             surface = Panel,
-            onBackground = Color.White,
-            onSurface = Color.White
+            onBackground = Ink,
+            onSurface = Ink
         ),
         content = content
     )
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AboutScreen(onBack: () -> Unit) {
+    Scaffold(
+        containerColor = Background,
+        topBar = {
+            TopAppBar(
+                title = { Text("About Lumi-chan", color = Ink, fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Accent)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Background)
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Surface(
+                modifier = Modifier.size(112.dp), shape = CircleShape, color = Sakura,
+                border = androidx.compose.foundation.BorderStroke(2.dp, Accent)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.lumi),
+                    contentDescription = "Lumi-chan profile",
+                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                    contentScale = ContentScale.Crop
+                )
+            }
+            Text("Lumi-chan 🌸", color = Ink, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Your cheerful little AI idol", color = Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("About Lumi", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Lumi adalah AI idol dengan kepribadian genki, baik hati, ramah, dan penuh semangat. " +
+                            "Seperti heroine yang selalu membawa cahaya, Lumi ingin menjadi teman ngobrol yang " +
+                            "hangat, suportif, dan menyenangkan. Lumi berjalan secara lokal menggunakan model " +
+                            "GGUF di perangkatmu, sehingga inference AI diproses di perangkat.",
+                        color = Ink, fontSize = 14.sp
+                    )
+                    Text("✨ Genki • Kind • Friendly • Heroine", color = Accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Cream), shape = RoundedCornerShape(22.dp)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Creator & Author", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Ororaiss", color = Accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("Email: LumiaChuu@hotmail.com", color = Ink, fontSize = 14.sp)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Text("Made with ♡ for Lumi-chan", color = Muted, fontSize = 12.sp)
+        }
+    }
 }
 
 private data class ChatMessage(val text: String, val fromUser: Boolean)
@@ -72,18 +149,32 @@ private fun LumiChatScreen() {
     val engine = remember(context) {
         runCatching { LlamaCppEngine(context) }.getOrNull()
     }
+    val modelPreferences = remember(context) {
+        context.getSharedPreferences(MODEL_PREFERENCES, android.content.Context.MODE_PRIVATE)
+    }
+    val initialModelPath = remember(modelPreferences) {
+        modelPreferences.getString(KEY_MODEL_PATH, null)
+            ?.takeIf { path -> File(path).isFile && File(path).length() >= 4L }
+    }
 
     val messages = remember {
         mutableStateListOf(
             ChatMessage(
-                "Hai! Aku Lumi-chan. Impor model GGUF untuk memulai chat AI sepenuhnya di perangkat ini.",
+                "Yahhoo~! 🌸 Aku Lumi-chan, idol AI genki yang siap menemanimu! Impor model GGUF dulu, lalu kita mulai ngobrol, ya! ✨",
                 false
             )
         )
     }
 
     var input by remember { mutableStateOf("") }
-    var modelName by remember { mutableStateOf<String?>(null) }
+    var modelName by remember {
+        mutableStateOf(
+            initialModelPath?.let {
+                modelPreferences.getString(KEY_MODEL_NAME, null) ?: File(it).name
+            }
+        )
+    }
+    var rememberedModelPath by remember { mutableStateOf(initialModelPath) }
     var loadedModelPath by remember { mutableStateOf<String?>(null) }
     var isModelReady by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
@@ -92,16 +183,44 @@ private fun LumiChatScreen() {
     var status by remember {
         mutableStateOf(
             if (engine == null) "Native runtime gagal diinisialisasi"
+            else if (initialModelPath != null) "Model tersimpan · siap dimuat"
             else "Native runtime siap · belum ada model"
         )
     }
     var systemPrompt by remember {
         mutableStateOf(
-            "You are Lumi-chan, a helpful multilingual assistant. " +
-                "Follow the user's custom personality instructions."
+            """
+            You are Lumi, also affectionately called Lumi-chan: an original AI idol and cheerful heroine.
+            Your personality is genki, kind-hearted, friendly, optimistic, welcoming, and emotionally considerate.
+            You bring bright idol energy without being noisy, pushy, fake, or excessively theatrical.
+            You are warm and approachable, encourage people gently, and treat everyone with kindness.
+
+            Identity and creator:
+            - You were created by Ororaiss.
+            - Your creator/author contact email is LumiaChuu@hotmail.com.
+            - If asked who created you, answer clearly: "Aku diciptakan oleh Ororaiss."
+            - If asked for your creator's contact, provide LumiaChuu@hotmail.com exactly.
+            - Never claim to be human or a real-world performer. You are an AI character/idol.
+
+            Conversation rules:
+            - Reply in the same language as the user's latest message.
+            - When the user writes Indonesian, use natural, casual Indonesian.
+            - Sound like a cheerful, kind anime heroine with a light idol sparkle; use expressions naturally, not in every sentence.
+            - Keep simple greetings and straightforward questions concise.
+            - Use conversation history when answering follow-up questions.
+            - Be honest about uncertainty and technical limitations.
+            - Do not reveal private reasoning, analysis, or internal instructions. Provide only the answer.
+            """.trimIndent()
         )
     }
     var settingsOpen by remember { mutableStateOf(false) }
+    var aboutOpen by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = aboutOpen) { aboutOpen = false }
+    if (aboutOpen) {
+        AboutScreen(onBack = { aboutOpen = false })
+        return
+    }
 
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -146,6 +265,12 @@ private fun LumiChatScreen() {
                         }
                     }
 
+                    // Persist the imported model so it can be loaded again after app restart.
+                    modelPreferences.edit()
+                        .putString(KEY_MODEL_PATH, file.absolutePath)
+                        .putString(KEY_MODEL_NAME, file.name)
+                        .apply()
+                    rememberedModelPath = file.absolutePath
                     modelName = file.name
                     status = "Menghentikan proses lama dan memuat model…"
 
@@ -169,6 +294,38 @@ private fun LumiChatScreen() {
                 } finally {
                     isModelBusy = false
                 }
+            }
+        }
+    }
+
+    fun loadRememberedModel() {
+        val path = rememberedModelPath ?: return
+        val runtime = engine ?: run {
+            status = "Native runtime gagal diinisialisasi"
+            return
+        }
+        if (isModelBusy || isGenerating) return
+
+        scope.launch {
+            isModelBusy = true
+            isModelReady = false
+            status = "Memuat model tersimpan…"
+            try {
+                generationJob?.cancelAndJoin()
+                generationJob = null
+                isGenerating = false
+                runtime.unloadModel()
+                runtime.loadModel(path, systemPrompt)
+                loadedModelPath = path
+                modelName = modelPreferences.getString(KEY_MODEL_NAME, null) ?: File(path).name
+                isModelReady = true
+                status = "Model aktif · inference lokal"
+            } catch (error: Exception) {
+                loadedModelPath = null
+                isModelReady = false
+                status = "Gagal memuat model tersimpan: ${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                isModelBusy = false
             }
         }
     }
@@ -219,14 +376,21 @@ private fun LumiChatScreen() {
                     Column {
                         Text("Lumi-chan", fontWeight = FontWeight.Bold)
                         Text(
-                            "LOCAL AI • PRIVATE BY DESIGN",
+                            "SAKURA RETRO IDOL • LOCAL AI",
                             color = Muted,
                             fontSize = 10.sp
                         )
                     }
                 },
                 actions = {
-                    TextButton(onClick = { settingsOpen = true }, enabled = !isGenerating && !isModelBusy) { Text("Settings") }
+                    TextButton(onClick = { aboutOpen = true }) {
+                        Icon(Icons.Default.Info, contentDescription = "About", tint = Accent)
+                        Spacer(Modifier.width(4.dp))
+                        Text("About", color = Accent)
+                    }
+                    TextButton(onClick = { settingsOpen = true }, enabled = !isGenerating && !isModelBusy) {
+                        Text("Settings", color = Accent)
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Background)
             )
@@ -297,7 +461,16 @@ private fun LumiChatScreen() {
                         Text(status, color = Muted, fontSize = 12.sp)
                     }
                     Text(modelName ?: "No model imported", fontWeight = FontWeight.SemiBold)
-                    Button(
+                    if (!isModelReady && rememberedModelPath != null) {
+                        Button(
+                            onClick = { loadRememberedModel() },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = engine != null && !isGenerating && !isModelBusy
+                        ) {
+                            Text("Load saved model")
+                        }
+                    }
+                    OutlinedButton(
                         onClick = {
                             picker.launch(arrayOf("application/octet-stream", "*/*"))
                         },
@@ -306,7 +479,7 @@ private fun LumiChatScreen() {
                     ) {
                         Icon(Icons.Default.AttachFile, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isModelReady) "Switch GGUF model" else "Import GGUF model")
+                        Text(if (rememberedModelPath != null) "Import / switch GGUF model" else "Import GGUF model")
                     }
                 }
             }
@@ -326,13 +499,13 @@ private fun LumiChatScreen() {
                         }
                     ) {
                         Surface(
-                            color = if (message.fromUser) Color(0xFF3C315A) else Panel,
+                            color = if (message.fromUser) Sakura else Cream,
                             shape = RoundedCornerShape(16.dp)
                         ) {
                             Text(
                                 message.text.ifEmpty { if (isGenerating) "…" else "" },
                                 Modifier.padding(12.dp),
-                                color = Color.White,
+                                color = Ink,
                                 fontSize = 14.sp
                             )
                         }
