@@ -31,10 +31,13 @@ internal class ConversationStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "conversations.json"))
 
     suspend fun load(): List<ChatConversation> = withContext(Dispatchers.IO) {
-        if (!file.baseFile.exists()) return@withContext emptyList()
+        val json = try {
+            file.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (_: java.io.FileNotFoundException) {
+            return@withContext emptyList()
+        }
 
         try {
-            val json = file.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() }
             val root = JSONArray(json)
             buildList {
                 for (index in 0 until root.length()) {
@@ -95,10 +98,11 @@ internal class ConversationStore(context: Context) {
 
         var output: java.io.FileOutputStream? = null
         try {
-            output = file.startWrite()
-            output.write(root.toString().toByteArray(Charsets.UTF_8))
-            output.fd.sync()
-            file.finishWrite(output)
+            val stream = file.startWrite()
+            output = stream
+            stream.write(root.toString().toByteArray(Charsets.UTF_8))
+            stream.fd.sync()
+            file.finishWrite(stream)
         } catch (error: Exception) {
             output?.let(file::failWrite)
             throw IOException("Tidak dapat menyimpan riwayat percakapan.", error)
