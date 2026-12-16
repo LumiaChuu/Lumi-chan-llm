@@ -1,55 +1,88 @@
 # Lumi-chan LLM
 
-Android-first, offline local AI assistant. Initial target: POCO F5 (Snapdragon 7+ Gen 2, 8 GB RAM).
+Android-first, fully offline local AI assistant. Initial target: POCO F5 (Snapdragon 7+ Gen 2, 8 GB RAM).
 
-> Early scaffold: Compose UI and local GGUF import are established. Native llama.cpp inference is not wired yet; generation is not available in this initial commit.
+## Current implementation
 
-## Goals
-- Offline chat without cloud inference, accounts, or API keys.
-- Local GGUF import and model lifecycle management.
-- Streaming generation through a native inference adapter.
-- Custom personality and multilingual prompts.
-- Conversation history; later, offline vision and speech.
+- Jetpack Compose chat UI
+- GGUF import through Android Storage Access Framework
+- Model copy into app-private storage
+- llama.cpp Android binding pinned as a Git submodule
+- Kotlin adapter for model loading, system prompt, token streaming, and cleanup
+- Chat UI connected to the local inference adapter
 
-## Initial device profile
+**Important:** this integration has not yet been built or tested on a physical device. Do not treat it as a verified APK or a confirmed POCO F5 runtime until CI/device validation succeeds.
+
+## Target device profile
+
 | Item | Target |
 |---|---|
 | Device | POCO F5 |
 | SoC | Snapdragon 7+ Gen 2 |
 | RAM | 8 GB |
 | Model class | 1.5B–3B instruct, GGUF Q4 |
-| Initial context | 2,048 tokens; profile before trying 4,096 |
-| Backend | CPU first; acceleration evaluated separately |
+| Initial context | Upstream default; profile memory before increasing |
+| Backend | CPU-first; acceleration evaluated separately |
 
-Actual performance depends on model architecture, quantization, context/KV cache, Android memory pressure, and runtime build.
+Actual performance depends on model architecture, quantization, context/KV cache, Android memory pressure, and native build flags.
 
-## Layout
-- `app/`: Android app (Kotlin + Jetpack Compose)
-- `docs/`: engine architecture and device test plan
-- `core/`, `native/`: planned modules
+## Requirements
 
-## Build
-Requirements: Android Studio, Android SDK 35, JDK 17.
-Open the repository in Android Studio, sync Gradle, then run `:app` on a device/emulator.
+- Android Studio with Android SDK Platform 36
+- JDK 17
+- Gradle 8.14.3
+- Android NDK 29.0.13113456
+- CMake 3.31.6
+- Android 13 (API 33) or newer
 
-## Status
-- [x] Android project scaffold
-- [x] Compose chat shell
-- [x] Import local `.gguf` via Storage Access Framework
-- [x] Copy model to app-private storage
-- [x] No INTERNET permission in manifest
-- [x] App-facing inference adapter contract
-- [ ] Pinned llama.cpp native build and working inference adapter
-- [ ] Token streaming and cancellation
-- [ ] Room conversation history
-- [ ] Model metadata validation, deletion, and switching
+The official Android binding currently requires minSdk 33; the app minimum was raised accordingly.
+
+## Get the source
+
+The runtime is a pinned submodule. Clone with submodules:
+
+```bash
+git clone --recurse-submodules https://github.com/LumiaChuu/Lumi-chan-llm.git
+cd Lumi-chan-llm
+```
+
+If the repository was cloned without submodules:
+
+```bash
+git submodule update --init --recursive
+```
+
+Open the root project in Android Studio, sync Gradle, and run the :app configuration on an API 33+ device. With Gradle 8.14.3 installed, the debug APK task is:
+
+```bash
+gradle :app:assembleDebug
+```
+
+## llama.cpp revision
+
+Upstream: https://github.com/ggml-org/llama.cpp
+
+Pinned commit: 08c00f2becc85024ef5cb4d705e402bf9a65b0a0
+
+The app consumes the upstream Android library in examples/llama.android/lib. Its public Kotlin API currently exposes model loading, one system prompt immediately after loading, token streaming, benchmark, and cleanup. It does not expose public controls for context size, thread count, or sampling temperature; those UI controls are intentionally not presented as functional.
+
+## Roadmap
+
+- [x] Android project scaffold and Compose UI
+- [x] Local GGUF import
+- [x] Pinned llama.cpp Android binding
+- [x] Kotlin inference adapter
+- [x] Token streaming and Flow cancellation path
+- [ ] Build verification and CI
+- [ ] POCO F5 profiling: speed, RAM, thermals, battery
+- [ ] Model management, validation, deletion, and switching
+- [ ] Persistent conversation history
 - [ ] Offline vision and speech
 
-## llama.cpp
-Planned upstream: https://github.com/ggml-org/llama.cpp and its Android example/docs. Pin and verify an upstream revision and Kotlin API before implementing the concrete adapter; do not assume moving master is stable.
-
 ## Privacy
-The manifest currently declares no network permission. Model import uses Android's document picker and stores the copy in app-private files. No cloud fallback is planned.
+
+The app manifest declares no INTERNET permission. Model inference is local; no cloud fallback is implemented. Import uses Android's document picker and stores the copied model in app-private storage.
 
 ## License
-No license has been selected. Until one is added, normal copyright restrictions apply.
+
+No project license has been selected yet. The llama.cpp submodule retains its upstream license and notices; review third-party licensing before distribution.
