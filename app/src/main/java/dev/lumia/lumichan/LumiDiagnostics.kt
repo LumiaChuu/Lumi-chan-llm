@@ -8,6 +8,15 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
 import java.time.Instant
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Stores privacy-conscious diagnostics in app-private storage.
@@ -83,4 +92,30 @@ internal object LumiDiagnostics {
     private fun sanitize(value: String): String =
         value.replace(Regex("/(?:data|storage|sdcard)/[^\\s:]+"), "<local-path>")
             .replace(Regex("[\\r\\n]+"), " ")
+}
+
+
+@Composable
+internal fun DebugLogExportButton(context: Context, scope: CoroutineScope) {
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { destination ->
+        if (destination != null) {
+            scope.launch {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        LumiDiagnostics.export(context, destination)
+                    }
+                }.onSuccess {
+                    LumiDiagnostics.record(context, "Diagnostic log exported")
+                }.onFailure {
+                    LumiDiagnostics.record(context, "Diagnostic log export failed", it)
+                }
+            }
+        }
+    }
+
+    TextButton(onClick = { launcher.launch("lumi-debug-log.txt") }) {
+        Text("Export Logs")
+    }
 }
