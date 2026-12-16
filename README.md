@@ -82,9 +82,17 @@ The app consumes the upstream Android library in examples/llama.android/lib. Its
 - [ ] Persistent conversation history
 - [ ] Offline vision and speech
 
+## Diagnostics
+
+- App-side model load, inference, and system-prompt failures are recorded in app-private storage (`filesDir/diagnostics/lumi-debug.log`).
+- The **Export Logs** action in the top bar exports the report through Android's document picker.
+- Reports include exception details, device/Android metadata, available memory, and model filename/size. Chat messages, user prompts, and full model paths are not recorded.
+- Reports are capped at approximately 512 KiB and rotated by truncating the previous log when the cap is exceeded.
+- Raw native `llama.cpp` Logcat output is not included yet; capturing that requires extending the pinned upstream Android binding's native logging callback.
+
 ## Privacy
 
-The app manifest declares no INTERNET permission. Model inference is local; no cloud fallback is implemented. Import uses Android's document picker and stores the copied model in app-private storage.
+The app manifest declares no INTERNET permission. Model inference is local; no cloud fallback is implemented. Import uses Android's document picker and stores the copied model in app-private storage. Diagnostic files remain in app-private storage unless the user explicitly exports them.
 
 ## License
 
