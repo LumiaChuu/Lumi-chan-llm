@@ -182,7 +182,6 @@ private fun LumiChatScreen() {
             }
             .onFailure {
                 messages.add(ChatMessage(welcomeMessage, false))
-                status = "Riwayat chat gagal dibaca: ${it.message ?: "file rusak"}"
             }
     }
 
