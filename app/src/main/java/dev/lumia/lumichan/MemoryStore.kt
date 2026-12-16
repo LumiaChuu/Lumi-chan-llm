@@ -94,11 +94,11 @@ internal class MemoryStore(context: Context) {
      * invoke the LLM or add work to the model's first-token prefill.
      */
     fun relevant(memories: List<LumiMemory>, query: String, limit: Int = 5): List<LumiMemory> {
-        val terms = terms(query)
-        if (terms.isEmpty()) return emptyList()
+        val queryTerms = terms(query)
+        if (queryTerms.isEmpty()) return emptyList()
         return memories.mapNotNull { memory ->
             val memoryTerms = terms(memory.content + " " + memory.category)
-            val score = terms.count { it in memoryTerms }
+            val score = queryTerms.count { it in memoryTerms }
             if (score == 0) null else memory to score
         }.sortedWith(compareByDescending<Pair<LumiMemory, Int>> { it.second }
             .thenByDescending { it.first.updatedAt })
