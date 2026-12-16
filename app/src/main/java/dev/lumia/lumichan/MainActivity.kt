@@ -41,6 +41,10 @@ private val Panel = Color(0xFF1B1E2B)
 private val Accent = Color(0xFFAA91FF)
 private val Muted = Color(0xFF9CA3B8)
 
+private const val MODEL_PREFERENCES = "model_preferences"
+private const val KEY_MODEL_PATH = "last_model_path"
+private const val KEY_MODEL_NAME = "last_model_name"
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,6 +76,13 @@ private fun LumiChatScreen() {
     val engine = remember(context) {
         runCatching { LlamaCppEngine(context) }.getOrNull()
     }
+    val modelPreferences = remember(context) {
+        context.getSharedPreferences(MODEL_PREFERENCES, android.content.Context.MODE_PRIVATE)
+    }
+    val initialModelPath = remember(modelPreferences) {
+        modelPreferences.getString(KEY_MODEL_PATH, null)
+            ?.takeIf { path -> File(path).isFile && File(path).length() >= 4L }
+    }
 
     val messages = remember {
         mutableStateListOf(
@@ -83,7 +94,14 @@ private fun LumiChatScreen() {
     }
 
     var input by remember { mutableStateOf("") }
-    var modelName by remember { mutableStateOf<String?>(null) }
+    var modelName by remember {
+        mutableStateOf(
+            initialModelPath?.let {
+                modelPreferences.getString(KEY_MODEL_NAME, null) ?: File(it).name
+            }
+        )
+    }
+    var rememberedModelPath by remember { mutableStateOf(initialModelPath) }
     var loadedModelPath by remember { mutableStateOf<String?>(null) }
     var isModelReady by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
@@ -92,6 +110,7 @@ private fun LumiChatScreen() {
     var status by remember {
         mutableStateOf(
             if (engine == null) "Native runtime gagal diinisialisasi"
+            else if (initialModelPath != null) "Model tersimpan · siap dimuat"
             else "Native runtime siap · belum ada model"
         )
     }
@@ -156,6 +175,12 @@ private fun LumiChatScreen() {
                         }
                     }
 
+                    // Persist the imported model so it can be loaded again after app restart.
+                    modelPreferences.edit()
+                        .putString(KEY_MODEL_PATH, file.absolutePath)
+                        .putString(KEY_MODEL_NAME, file.name)
+                        .apply()
+                    rememberedModelPath = file.absolutePath
                     modelName = file.name
                     status = "Menghentikan proses lama dan memuat model…"
 
@@ -179,6 +204,38 @@ private fun LumiChatScreen() {
                 } finally {
                     isModelBusy = false
                 }
+            }
+        }
+    }
+
+    fun loadRememberedModel() {
+        val path = rememberedModelPath ?: return
+        val runtime = engine ?: run {
+            status = "Native runtime gagal diinisialisasi"
+            return
+        }
+        if (isModelBusy || isGenerating) return
+
+        scope.launch {
+            isModelBusy = true
+            isModelReady = false
+            status = "Memuat model tersimpan…"
+            try {
+                generationJob?.cancelAndJoin()
+                generationJob = null
+                isGenerating = false
+                runtime.unloadModel()
+                runtime.loadModel(path, systemPrompt)
+                loadedModelPath = path
+                modelName = modelPreferences.getString(KEY_MODEL_NAME, null) ?: File(path).name
+                isModelReady = true
+                status = "Model aktif · inference lokal"
+            } catch (error: Exception) {
+                loadedModelPath = null
+                isModelReady = false
+                status = "Gagal memuat model tersimpan: ${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                isModelBusy = false
             }
         }
     }
@@ -307,7 +364,16 @@ private fun LumiChatScreen() {
                         Text(status, color = Muted, fontSize = 12.sp)
                     }
                     Text(modelName ?: "No model imported", fontWeight = FontWeight.SemiBold)
-                    Button(
+                    if (!isModelReady && rememberedModelPath != null) {
+                        Button(
+                            onClick = { loadRememberedModel() },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = engine != null && !isGenerating && !isModelBusy
+                        ) {
+                            Text("Load saved model")
+                        }
+                    }
+                    OutlinedButton(
                         onClick = {
                             picker.launch(arrayOf("application/octet-stream", "*/*"))
                         },
@@ -316,7 +382,7 @@ private fun LumiChatScreen() {
                     ) {
                         Icon(Icons.Default.AttachFile, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isModelReady) "Switch GGUF model" else "Import GGUF model")
+                        Text(if (rememberedModelPath != null) "Import / switch GGUF model" else "Import GGUF model")
                     }
                 }
             }
