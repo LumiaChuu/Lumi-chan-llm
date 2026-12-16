@@ -75,7 +75,10 @@ The app consumes the upstream Android library in examples/llama.android/lib. Its
 - [x] Token streaming and Flow cancellation path
 - [x] Debug APK build verification in GitHub Actions
 - [ ] POCO F5 profiling: speed, RAM, thermals, battery
-- [x] GGUF magic-header validation during import\n- [x] Safe temporary-file import with cleanup on failure\n- [x] Model unload/reset before switching (CI build pending for latest fix)\n- [ ] Model library listing and deletion
+- [x] GGUF magic-header validation during import
+- [x] Safe temporary-file import with cleanup on failure
+- [x] Model unload/reset before switching (CI build pending for latest fix)
+- [ ] Model library listing and deletion
 - [ ] Persistent conversation history
 - [ ] Offline vision and speech
 
