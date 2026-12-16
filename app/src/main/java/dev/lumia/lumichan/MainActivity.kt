@@ -461,9 +461,7 @@ private fun LumiChatScreen() {
         generationJob = scope.launch {
             try {
                 persistCurrentConversation()
-                val relevantMemories = withContext(Dispatchers.IO) {
-                    memoryStore.relevant(memories.toList(), prompt)
-                }
+                val relevantMemories = memoryStore.relevant(memories.toList(), prompt)
                 val promptWithMemory = if (relevantMemories.isEmpty()) {
                     promptWithHistory
                 } else {
