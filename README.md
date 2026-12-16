@@ -11,7 +11,7 @@ Android-first, fully offline local AI assistant. Initial target: POCO F5 (Snapdr
 - Kotlin adapter for model loading, system prompt, token streaming, and cleanup
 - Chat UI connected to the local inference adapter
 
-**Important:** this integration has not yet been built or tested on a physical device. Do not treat it as a verified APK or a confirmed POCO F5 runtime until CI/device validation succeeds.
+**Validation status:** the debug APK has successfully built in GitHub Actions. Physical-device behavior has not yet been verified on a POCO F5; treat model loading, switching, cancellation, and sustained inference as requiring on-device validation.
 
 ## Target device profile
 
@@ -73,9 +73,9 @@ The app consumes the upstream Android library in examples/llama.android/lib. Its
 - [x] Pinned llama.cpp Android binding
 - [x] Kotlin inference adapter
 - [x] Token streaming and Flow cancellation path
-- [ ] Build verification and CI
+- [x] Debug APK build verification in GitHub Actions
 - [ ] POCO F5 profiling: speed, RAM, thermals, battery
-- [ ] Model management, validation, deletion, and switching
+- [x] GGUF magic-header validation during import\n- [x] Safe temporary-file import with cleanup on failure\n- [x] Model unload/reset before switching (CI build pending for latest fix)\n- [ ] Model library listing and deletion
 - [ ] Persistent conversation history
 - [ ] Offline vision and speech
 
