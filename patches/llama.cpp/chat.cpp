@@ -804,7 +804,14 @@ std::string common_chat_format_single(const struct common_chat_templates * tmpls
     inputs.add_eos   = tmpls->add_eos;
 
     std::string fmt_past_msg;
-    if (!past_msg.empty()) {
+    // Some model templates (including Qwen3.5) require at least one user
+    // message and throw when applied to a system-only history. In that case
+    // there is no prior rendered prefix to diff against; render the complete
+    // history together with new_msg below instead.
+    const bool has_user_message = std::any_of(
+            past_msg.begin(), past_msg.end(),
+            [](const common_chat_msg & msg) { return msg.role == "user"; });
+    if (!past_msg.empty() && has_user_message) {
         inputs.messages              = past_msg;
         inputs.add_generation_prompt = false;
         fmt_past_msg                 = common_chat_templates_apply(tmpls, inputs).prompt.str();
