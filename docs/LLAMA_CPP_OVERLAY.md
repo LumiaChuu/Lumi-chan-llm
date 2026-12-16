@@ -12,6 +12,20 @@ The root Gradle task `applyLlamaCppOverlay` copies the maintained overrides from
 - Commits partial assistant output on cancellation or token-limit completion, keeping native history aligned with text already emitted to the UI.
 - Keeps the upstream source revision unchanged; the overlay is reapplied automatically during builds.
 
+## System-prompt delivery and Gemma 3
+
+The app's persona prompt follows this path:
+
+1. `MainActivity` initializes the editable prompt from `LumiPersona.SYSTEM_PROMPT`.
+2. Model import and model reload pass that prompt to `LlamaCppEngine.loadModel`.
+3. `LlamaCppEngine` awaits model loading, then calls `InferenceEngine.setSystemPrompt` immediately afterward, as required by the binding API.
+4. The native `processSystemPrompt` handler resets the previous conversation and stores the prompt as the first `system` message when the GGUF has an explicit chat template.
+5. The first and subsequent user turns are formatted through the model's GGUF Jinja chat template with the stored system message in conversation history.
+
+Gemma 3's chat format supports a leading system message: its template folds that content into the prefix of the first user turn. Therefore the app does not need a Gemma-specific prompt bypass or a hard-coded model-name check. The updated Lumi persona makes creator identity facts explicit and marks them as fixed character facts, while allowing fictional invention only inside explicitly fictional roleplay.
+
+A successful call to `setSystemPrompt` confirms that the prompt was accepted by the native binding; it does not guarantee that every model will follow every instruction. Creator identity and roleplay consistency must still be verified with on-device prompts after loading the target GGUF.
+
 ## Build
 
 Run the normal Android build, for example:
@@ -24,4 +38,4 @@ The first build requires the llama.cpp submodule to be initialized. The overlay 
 
 ## Verification note
 
-The patch is source-reviewed against the pinned upstream revision. A full Android/NDK build and on-device Qwen3.5 inference test are still required before treating runtime behavior as verified.
+The patch is source-reviewed against the pinned upstream revision. A full Android/NDK build and on-device inference test with the selected Gemma 3 GGUF are still required before treating runtime behavior as verified.
