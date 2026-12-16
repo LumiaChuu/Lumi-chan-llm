@@ -461,6 +461,17 @@ private fun LumiChatScreen() {
         generationJob = scope.launch {
             try {
                 persistCurrentConversation()
+
+                // Long-term memory is opt-in per message: only an explicit
+                // "ingat/remember" request is extracted from user-authored text.
+                val explicitMemory = memoryStore.extractExplicitRequest(prompt)
+                if (explicitMemory != null) {
+                    val updatedMemories = memoryStore.upsert(memories.toList(), explicitMemory)
+                    memoryStore.save(updatedMemories)
+                    memories.clear()
+                    memories.addAll(updatedMemories)
+                }
+
                 val relevantMemories = memoryStore.relevant(memories.toList(), prompt)
                 val promptWithMemory = if (relevantMemories.isEmpty()) {
                     promptWithHistory
