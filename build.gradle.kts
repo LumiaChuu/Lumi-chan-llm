@@ -5,11 +5,9 @@ plugins {
     alias(libs.plugins.jetbrains.kotlin.compose) apply false
 }
 
-import org.gradle.api.tasks.Copy
-
 // Apply the pinned llama.cpp compatibility overlay before compiling its Kotlin/JNI sources.
 // The submodule itself remains pinned; patched files are maintained under patches/llama.cpp.
-val applyLlamaCppOverlay by tasks.registering(Copy::class) {
+val applyLlamaCppOverlay by tasks.registering(org.gradle.api.tasks.Copy::class) {
     from("patches/llama.cpp/ai_chat.cpp") {
         into("examples/llama.android/lib/src/main/cpp")
     }
