@@ -58,27 +58,7 @@ jobs:
             exit 1
           fi
 
-          if grep -Eq '^lib/arm64-v8a/libggml-cpu-.*\.so
-      - name: Verify packaged arm64 JNI exports
-        shell: bash
-        run: |
-          set -euo pipefail
-          APK="app/build/outputs/apk/debug/app-debug.apk"
-          LIB="/tmp/libai-chat-arm64.so"
-          unzip -p "$APK" lib/arm64-v8a/libai-chat.so > "$LIB"
-          LLVM_NM="$ANDROID_HOME/ndk/29.0.13113456/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
-          if ! "$LLVM_NM" -D --defined-only "$LIB" | grep -Fq 'Java_com_arm_aichat_internal_InferenceEngineImpl_init'; then
-            echo "::error::Packaged libai-chat.so does not export InferenceEngineImpl.init JNI symbol"
-            exit 1
-          fi
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v5
-        with:
-          name: lumi-chan-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
- <<< "$LIBS"; then
+          if grep -Eq '^lib/arm64-v8a/libggml-cpu-.*\.so$' <<< "$LIBS"; then
             echo "::error::Unexpected dynamic GGML CPU backend found in static-linking experiment"
             exit 1
           fi
