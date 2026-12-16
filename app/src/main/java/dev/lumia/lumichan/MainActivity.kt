@@ -135,9 +135,9 @@ private fun LumiChatScreen() {
                     val runtime = requireNotNull(engine) {
                         "Native runtime tidak berhasil dimuat. Periksa logcat."
                     }
-                    if (previousModelPath != null) {
-                        runtime.unloadModel()
-                    }
+                    // cleanUp is also required to reset an upstream Error state
+                    // after a previous model failed to load.
+                    runtime.unloadModel()
                     runtime.loadModel(file.absolutePath, systemPrompt)
                     loadedModelPath = file.absolutePath
                     isModelReady = true
