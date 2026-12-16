@@ -368,16 +368,28 @@ Java_com_arm_aichat_internal_InferenceEngineImpl_processSystemPrompt(
     LOGd("%s: System prompt received: \n%s", __func__, system_prompt);
     std::string formatted_system_prompt(system_prompt);
 
-    // Format system prompt if applicable
+    // Qwen3.5's Jinja template requires a user message. Formatting a system-only
+    // conversation throws "No user query found in messages" inside llama.cpp.
+    // Keep the system message in native history and let the first user prompt
+    // format the complete system+user conversation in one template invocation.
     const bool has_chat_template = common_chat_templates_was_explicit(g_chat_templates.get());
     if (has_chat_template) {
-        formatted_system_prompt = chat_add_and_format(ROLE_SYSTEM, system_prompt);
+        common_chat_msg system_msg;
+        system_msg.role = ROLE_SYSTEM;
+        system_msg.content = formatted_system_prompt;
+        chat_msgs.push_back(std::move(system_msg));
+        env->ReleaseStringUTFChars(jsystem_prompt, system_prompt);
+        // The system prompt is included when the first user message is formatted.
+        // No KV tokens have been decoded yet.
+        system_prompt_position = 0;
+        current_position = 0;
+        return 0;
     }
     env->ReleaseStringUTFChars(jsystem_prompt, system_prompt);
 
-    // Tokenize system prompt
+    // Models without an explicit chat template retain the plain-text system prompt.
     const auto system_tokens = common_tokenize(g_context, formatted_system_prompt,
-                                               has_chat_template, has_chat_template);
+                                               false, false);
     for (auto id: system_tokens) {
         LOGv("token: `%s`\t -> `%d`", common_token_to_piece(g_context, id).c_str(), id);
     }
