@@ -173,7 +173,7 @@ private fun LumiChatScreen() {
     LaunchedEffect(Unit) {
         runCatching { memoryStore.load() }
             .onSuccess { saved -> memories.clear(); memories.addAll(saved) }
-            .onFailure { status = "Memori gagal dimuat: ${it.message ?: "storage error"}" }
+            
     }
 
     LaunchedEffect(Unit) {
@@ -804,6 +804,7 @@ private fun LumiChatScreen() {
                                                         .onFailure {
                                                             status = "Memori gagal dihapus: ${it.message ?: "storage error"}"
                                                         }
+                                                }
                                             }) { Text("Hapus", color = Accent) }
                                         }
                                     }
