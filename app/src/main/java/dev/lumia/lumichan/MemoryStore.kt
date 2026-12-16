@@ -90,6 +90,53 @@ internal class MemoryStore(context: Context) {
     }
 
     /**
+     * Extract a memory only when the user explicitly asks Lumi to remember it.
+     * The heuristic runs locally, stores only user-authored text, and rejects
+     * common sensitive-data topics rather than silently retaining them.
+     */
+    fun extractExplicitRequest(text: String): LumiMemory? {
+        val patterns = listOf(
+            Regex("(?i)^\\\\s*(?:tolong\\\\s+)?(?:ingat(?:lah)?(?:\\\\s+bahwa)?|catat(?:lah)?(?:\\\\s+bahwa)?)\\\\s*[:,-]?\\\\s*(.+)$"),
+            Regex("(?i)^\\\\s*(?:please\\\\s+)?remember(?:\\\\s+that)?\\\\s*[:,-]?\\\\s*(.+)$"),
+            Regex("(?i)^\\\\s*save\\\\s+(?:this\\\\s+)?memory\\\\s*[:,-]?\\\\s*(.+)$")
+        )
+        val content = patterns.firstNotNullOfOrNull { pattern ->
+            pattern.matchEntire(text.trim())?.groupValues?.getOrNull(1)
+        }?.trim()?.trimEnd('.', '!', '?', ' ', '\\n') ?: return null
+
+        if (content.length !in 4..MAX_CONTENT_LENGTH) return null
+        val normalized = content.lowercase(Locale.ROOT)
+        if (SENSITIVE_TERMS.any(normalized::contains)) return null
+
+        val category = when {
+            PROJECT_TERMS.any(normalized::contains) -> "Proyek"
+            PREFERENCE_TERMS.any(normalized::contains) -> "Preferensi"
+            else -> "Personal"
+        }
+        return LumiMemory(
+            id = java.util.UUID.randomUUID().toString(),
+            category = category,
+            content = content,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
+    /** Merge near-identical explicit memories and keep the newest version. */
+    fun upsert(memories: List<LumiMemory>, candidate: LumiMemory): List<LumiMemory> {
+        val key = normalizeForDeduplication(candidate.content)
+        val existing = memories.firstOrNull { normalizeForDeduplication(it.content) == key }
+        val merged = if (existing == null) {
+            memories + candidate
+        } else {
+            memories.filterNot { it.id == existing.id } + candidate.copy(id = existing.id)
+        }
+        return merged.sortedByDescending { it.updatedAt }.take(MAX_MEMORIES)
+    }
+
+    private fun normalizeForDeduplication(value: String): String =
+        value.lowercase(Locale.ROOT).replace(Regex("[^\\\\p{L}\\\\p{N}]+"), " ").trim()
+
+    /**
      * Lightweight lexical retrieval: bounded, deterministic and does not
      * invoke the LLM or add work to the model's first-token prefill.
      */
@@ -115,6 +162,14 @@ internal class MemoryStore(context: Context) {
     private companion object {
         const val MAX_MEMORIES = 100
         const val MAX_CONTENT_LENGTH = 500
+        val SENSITIVE_TERMS = setOf(
+            "penyakit", "diagnosis", "obat", "medis", "kesehatan", "terapi", "depresi",
+            "agama", "keyakinan", "politik", "partai", "orientasi seksual", "seksualitas",
+            "kata sandi", "password", "pin", "rekening", "kartu kredit", "nomor ktp",
+            "alamat rumah", "lokasi rumah"
+        )
+        val PROJECT_TERMS = setOf("proyek", "project", "sedang mengerjakan", "sedang membuat", "repository", "repo", "aplikasi", "github")
+        val PREFERENCE_TERMS = setOf("aku suka", "saya suka", "favorit", "lebih suka", "prefer", "kesukaan")
         val STOP_WORDS = setOf(
             "yang", "dan", "atau", "untuk", "dari", "dengan", "aku", "saya",
             "kamu", "dia", "ini", "itu", "adalah", "akan", "bisa", "lebih",
