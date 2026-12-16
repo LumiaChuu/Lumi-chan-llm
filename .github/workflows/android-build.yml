@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -46,6 +45,22 @@ jobs:
 
       - name: Build debug APK
         run: gradle :app:assembleDebug --stacktrace
+
+      - name: Verify native library extraction setting
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          MANIFEST_XML="$("$AAPT" dump xmltree "$APK" AndroidManifest.xml)"
+          echo "$MANIFEST_XML" | grep -i 'extractNativeLibs' || true
+
+          # aapt may render a compiled Android boolean as "true" or 0xffffffff.
+          # Accept both encodings, but fail if the attribute is absent or false.
+          if ! grep -Eiq 'extractNativeLibs.*(=true|=0xffffffff)' <<< "$MANIFEST_XML"; then
+            echo "::error::APK manifest must set android:extractNativeLibs=true for GGML backend dlopen scanning"
+            exit 1
+          fi
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v5
