@@ -13,6 +13,7 @@ import dev.lumia.lumichan.data.ModelStorage
 import dev.lumia.lumichan.data.lumiDataStore
 import dev.lumia.lumichan.gguf.GgufValidator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -77,6 +78,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private val appContext = application.applicationContext
     private val storage = ModelStorage(appContext)
     private val memoryStore = LumiMemoryStore(appContext)
+    private val chatHistoryStore = LumiChatHistoryStore(appContext)
     private var savedMemories: List<LumiMemory> = emptyList()
     private val runtime: LocalLlmEngine? = runCatching { LlamaCppEngine(appContext) }.getOrNull()
 
@@ -91,6 +93,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
     private var runtimeLoaded = false
+    private var restoreHistoryOnNextPrompt = false
     private var generationJob: Job? = null
     private var importJob: Job? = null
 
@@ -118,6 +121,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         val engine = runtime ?: return
         if (prompt.isEmpty() || !snapshot.isModelReady || snapshot.isGenerating || snapshot.isBusy) return
 
+        val previousMessages = snapshot.messages
         val userMessage = ChatMessage(id = UUID.randomUUID().toString(), text = prompt, fromUser = true)
         val assistantId = UUID.randomUUID().toString()
         val placeholder = ChatMessage(id = assistantId, text = "", fromUser = false)
@@ -131,6 +135,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
         generationJob = viewModelScope.launch {
             try {
+                saveChatHistory()
                 val memoryReply = updateMemoryForPrompt(prompt)
                 if (memoryReply != null) {
                     _uiState.update { state ->
@@ -140,10 +145,15 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     }
                     return@launch
                 }
-                val contextualPrompt = LumiContextBuilder.buildUserPrompt(
+                val memoryContextPrompt = LumiContextBuilder.buildUserPrompt(
                     prompt,
                     memoryStore.relevant(savedMemories, prompt),
                 )
+                val contextualPrompt = if (restoreHistoryOnNextPrompt) {
+                    LumiConversationContextBuilder.buildUserPrompt(previousMessages, memoryContextPrompt)
+                } else {
+                    memoryContextPrompt
+                }
                 engine.generate(contextualPrompt, MAX_GENERATION_TOKENS).collect { token ->
                     _uiState.update { state ->
                         val updated = state.messages.map { message ->
@@ -152,6 +162,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         state.copy(messages = updated)
                     }
                 }
+                restoreHistoryOnNextPrompt = false
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -171,6 +182,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             } finally {
+                withContext(NonCancellable) { saveChatHistory() }
                 val currentJob = coroutineContext[Job]
                 if (generationJob === currentJob) generationJob = null
                 _uiState.update { it.copy(isGenerating = false) }
@@ -435,6 +447,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 }
+                if (wasActive) clearChatHistory()
                 val deleted = withContext(Dispatchers.IO) { storage.delete(entry.path) }
                 if (!deleted) throw IOException("File model tidak dapat dihapus.")
                 if (wasActive) persistActiveModel(null)
@@ -501,11 +514,14 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         if (snapshot.isBusy || snapshot.isGenerating) return
         val path = snapshot.activeModelPath
         if (path == null || !runtimeLoaded || runtime == null) {
+            restoreHistoryOnNextPrompt = false
+            viewModelScope.launch { clearChatHistory() }
             _uiState.update { it.copy(messages = listOf(greetingMessage())) }
             return
         }
 
         viewModelScope.launch {
+            clearChatHistory()
             _uiState.update {
                 it.copy(isBusy = true, status = "Memulai percakapan baru…", statusIsError = false)
             }
@@ -649,7 +665,16 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         savedMemories = runCatching { memoryStore.load() }
             .onFailure { LumiDiagnostics.record(appContext, "Memory load failed", error = it) }
             .getOrDefault(emptyList())
-        _uiState.update { it.copy(memories = savedMemories) }
+        val restoredMessages = runCatching { chatHistoryStore.load() }
+            .onFailure { LumiDiagnostics.record(appContext, "Chat history load failed", error = it) }
+            .getOrDefault(emptyList())
+        restoreHistoryOnNextPrompt = restoredMessages.any { it.fromUser }
+        _uiState.update {
+            it.copy(
+                memories = savedMemories,
+                messages = restoredMessages.ifEmpty { listOf(greetingMessage()) },
+            )
+        }
         val prefs = readPrefs()
         val savedPrompt = prefs?.get(LumiPrefKeys.SYSTEM_PROMPT)
             ?.takeIf { it.isNotBlank() }
@@ -704,7 +729,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 statusIsError = false,
             )
         }
-        val error = loadIntoRuntime(savedPath, savedPrompt)
+        val error = loadIntoRuntime(savedPath, savedPrompt, preserveConversation = true)
         if (error == null) {
             _uiState.update {
                 it.copy(
@@ -736,12 +761,39 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
      * Returns null on success or the failure. Callers are responsible for updating
      * UI state; [runtimeLoaded] always reflects what happened here.
      */
-    private suspend fun loadIntoRuntime(path: String, prompt: String): Throwable? {
+    private suspend fun saveChatHistory() {
+        try {
+            chatHistoryStore.save(_uiState.value.messages)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LumiDiagnostics.record(appContext, "Chat history save failed", error = e)
+            _uiState.update { it.copy(status = "Riwayat chat gagal disimpan", statusIsError = true) }
+        }
+    }
+
+    private suspend fun clearChatHistory() {
+        restoreHistoryOnNextPrompt = false
+        try {
+            chatHistoryStore.save(emptyList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LumiDiagnostics.record(appContext, "Chat history clear failed", error = e)
+        }
+    }
+
+    private suspend fun loadIntoRuntime(
+        path: String,
+        prompt: String,
+        preserveConversation: Boolean = false,
+    ): Throwable? {
         val engine = runtime ?: return IllegalStateException("Native runtime tidak tersedia")
         return try {
             engine.unloadModel()
             engine.loadModel(path, prompt)
             runtimeLoaded = true
+            if (!preserveConversation) clearChatHistory()
             LumiDiagnostics.record(appContext, "Model loaded", modelFile = File(path))
             null
         } catch (e: CancellationException) {
