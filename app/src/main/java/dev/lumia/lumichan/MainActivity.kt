@@ -106,6 +106,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var input by remember { mutableStateOf("") }
     var settingsOpen by remember { mutableStateOf(false) }
     var modelsOpen by remember { mutableStateOf(false) }
+    var memoriesOpen by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importModel(uri)
@@ -147,6 +148,10 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         onClick = { modelsOpen = true },
                         enabled = !state.isGenerating,
                     ) { Text("Model") }
+                    TextButton(
+                        onClick = { memoriesOpen = true },
+                        enabled = !state.isGenerating,
+                    ) { Text("Memori (${state.memories.size})") }
                     TextButton(
                         onClick = { settingsOpen = true },
                         enabled = canInteract,
@@ -315,6 +320,15 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         )
     }
 
+    if (memoriesOpen) {
+        MemoriesDialog(
+            memories = state.memories,
+            onDelete = viewModel::deleteMemory,
+            onClearAll = viewModel::clearMemories,
+            onDismiss = { memoriesOpen = false },
+        )
+    }
+
     if (settingsOpen) {
         SettingsDialog(
             state = state,
@@ -388,6 +402,62 @@ private fun ModelsDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } },
+    )
+}
+
+@Composable
+private fun MemoriesDialog(
+    memories: List<LumiMemory>,
+    onDelete: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Memori Lumi") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Lumi hanya menyimpan hal yang kamu minta secara eksplisit. Data disimpan terenkripsi di perangkat.",
+                    color = Muted,
+                    fontSize = 12.sp,
+                )
+                if (memories.isEmpty()) {
+                    Text("Belum ada memori. Coba ketik: Ingat: aku sedang mengembangkan proyek Lumi.")
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(memories, key = { it.id }) { memory ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = Panel),
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(memory.category, color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Text(memory.content, color = Color.White, fontSize = 13.sp)
+                                    }
+                                    IconButton(onClick = { onDelete(memory.id) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Hapus memori", tint = Muted)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Selesai") } },
+        dismissButton = {
+            TextButton(enabled = memories.isNotEmpty(), onClick = onClearAll) {
+                Text("Hapus semua")
+            }
+        },
     )
 }
 
