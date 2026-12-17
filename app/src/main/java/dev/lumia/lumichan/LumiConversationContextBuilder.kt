@@ -17,14 +17,14 @@ internal object LumiConversationContextBuilder {
         if (recent.isEmpty()) return latestPrompt
 
         var remaining = MAX_HISTORY_CHARS
-        val lines = recent.mapNotNull { message ->
+        val lines = recent.asReversed().mapNotNull { message ->
             if (remaining <= 0) return@mapNotNull null
             val safeText = sanitize(message.text).takeLast(remaining)
             if (safeText.isBlank()) return@mapNotNull null
             remaining -= safeText.length
             val speaker = if (message.fromUser) "Pengguna" else "Lumi"
             "$speaker: $safeText"
-        }
+        }.asReversed()
 
         if (lines.isEmpty()) return latestPrompt
         return buildString {
