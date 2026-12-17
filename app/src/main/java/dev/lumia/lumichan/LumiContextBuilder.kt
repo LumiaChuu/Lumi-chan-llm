@@ -12,10 +12,17 @@ internal object LumiContextBuilder {
         if (memories.isEmpty()) return message
 
         val memoryText = memories.take(MAX_MEMORY_ITEMS).joinToString("\n") { memory ->
+            val safeCategory = memory.category
+                .replace(Regex("[\\r\\n\\u0000-\\u001f]+"), " ")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .take(40)
             val safeContent = memory.content
                 .replace(Regex("[\\r\\n\\u0000-\\u001f]+"), " ")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
                 .take(300)
-            "- [${memory.category}] ${safeContent}"
+            "- [${safeCategory}] ${safeContent}"
         }.take(MAX_MEMORY_CHARS)
 
         if (memoryText.isBlank()) return message
