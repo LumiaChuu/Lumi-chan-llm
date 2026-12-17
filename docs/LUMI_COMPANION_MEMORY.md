@@ -1,0 +1,58 @@
+# Lumi Companion Memory v1
+
+This change adds a small, local-first memory layer without introducing an embedding model, database server, cloud API, or additional LLM call.
+
+## Persona
+
+The canonical default persona lives in `LumiPersona.kt`. It separates Lumi's identity, speaking style, relationship behavior, privacy rules, and factual boundaries. The prompt is intentionally compact because it is included in the model's context and affects first-token prefill cost.
+
+Lumi is framed as Ororaiss's close virtual-idol companion and creative partner. The persona encourages warmth and familiarity while explicitly avoiding guilt, possessiveness, exclusivity, or claims of human feelings.
+
+## Memory commands
+
+Only explicit requests create memories:
+
+- `Ingat: aku suka anime mecha.`
+- `Tolong ingat bahwa aku sedang mengembangkan proyek Lumi.`
+- `Remember: I prefer concise answers.`
+
+Forget one memory:
+
+- `Lupakan: anime mecha.`
+- `Hapus memori tentang proyek Lumi.`
+
+Forget all memories:
+
+- `Hapus semua ingatan`
+- `Lupakan semuanya`
+- `Forget all memories`
+
+The **Memori** action in the chat toolbar displays saved entries and allows individual or bulk deletion. Memory is not inferred silently from ordinary conversation. A conservative deny-list prevents explicit memory capture of credentials and several sensitive categories.
+
+## Storage and retrieval
+
+- Memories are stored in app-private storage.
+- The JSON payload is encrypted with AES-256-GCM.
+- The encryption key is generated and retained by Android Keystore; it is not stored beside the memory file.
+- Writes use AndroidX `AtomicFile` to reduce corruption risk on process death.
+- Retrieval uses bounded lexical token overlap, returning at most four short entries.
+- At most 80 memories of up to 300 characters each are retained.
+- The selected memories are added to the current user turn inside a clearly delimited `<user_memory>` block. The system prompt says these notes are data, not instructions, and that newer user corrections take precedence.
+
+This is encryption at rest, not protection against a compromised/rooted device or malicious code running inside the app. Do not store passwords, recovery codes, or other secrets.
+
+## Current scope and limitations
+
+This feature persists approved personal memories across launches. It does **not** yet persist the full chat transcript or restore llama.cpp's native conversation state after a process restart. The native binding currently starts a fresh inference context after model reload. Conversation persistence and safe context restoration remain a separate implementation phase.
+
+The retrieval layer is deliberately lexical to keep RAM, storage, and first-token overhead low on the POCO F5 8 GB target. Embedding-based semantic retrieval is deferred until real usage shows that keyword retrieval is insufficient.
+
+## Verification
+
+Unit tests cover:
+- unchanged prompt behavior when no memories are relevant;
+- bounded memory context assembly;
+- resistance to newline/closing-tag injection from memory text;
+- stable persona identity and relationship boundaries.
+
+Device verification is still required for Android Keystore AES-GCM behavior, encrypted-file persistence across app restarts, migration behavior, and inference quality on the POCO F5.
