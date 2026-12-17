@@ -84,6 +84,14 @@ internal class LumiMemoryStore(context: Context) {
      * Only an explicit "ingat/catat/remember" request creates a memory.
      * Sensitive categories and credentials are deliberately excluded.
      */
+    fun isExplicitMemoryRequest(text: String): Boolean {
+        val patterns = listOf(
+            Regex("(?i)^\\s*(?:tolong\\s+)?(?:ingat(?:lah)?(?:\\s+bahwa)?|catat(?:lah)?(?:\\s+bahwa)?)\\s*[:,-]?\\s*(.+)$"),
+            Regex("(?i)^\\s*(?:please\\s+)?remember(?:\\s+that)?\\s*[:,-]?\\s*(.+)$"),
+        )
+        return patterns.any { it.matches(text.trim()) }
+    }
+
     fun extractExplicitRequest(text: String): LumiMemory? {
         val patterns = listOf(
             Regex("(?i)^\\s*(?:tolong\\s+)?(?:ingat(?:lah)?(?:\\s+bahwa)?|catat(?:lah)?(?:\\s+bahwa)?)\\s*[:,-]?\\s*(.+)$"),
