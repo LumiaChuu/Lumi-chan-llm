@@ -95,7 +95,12 @@ internal class LumiMemoryStore(context: Context) {
 
         if (content.length !in 4..MAX_CONTENT_LENGTH) return null
         val normalized = content.lowercase(Locale.ROOT)
-        if (SENSITIVE_TERMS.any(normalized::contains)) return null
+        val containsSensitiveData = SENSITIVE_TERMS.any { term ->
+            val normalizedTerm = normalize(term)
+            if (' ' in normalizedTerm) normalized.contains(normalizedTerm)
+            else normalized.split(' ').contains(normalizedTerm)
+        }
+        if (containsSensitiveData) return null
 
         val category = when {
             PROJECT_TERMS.any(normalized::contains) -> "Proyek"
@@ -113,11 +118,10 @@ internal class LumiMemoryStore(context: Context) {
     }
 
     fun isForgetAllRequest(text: String): Boolean {
-        val normalized = text.lowercase(Locale.ROOT)
-        return listOf(
-            "hapus semua ingatan", "hapus semua memori", "lupakan semuanya",
-            "lupakan semua yang kamu ingat", "forget all memories",
-        ).any(normalized::contains)
+        val command = Regex(
+            "(?i)^\\s*(?:tolong\\s+)?(?:hapus semua (?:ingatan|memori)|lupakan semuanya|lupakan semua yang kamu ingat|forget all memories)\\s*[.!?]*$",
+        )
+        return command.matches(text.trim())
     }
 
     fun upsert(existing: List<LumiMemory>, candidate: LumiMemory): List<LumiMemory> {
