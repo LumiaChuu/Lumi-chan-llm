@@ -88,7 +88,7 @@ class LumiContextBuilderTest {
 
         val result = LumiConversationContextBuilder.buildUserPrompt(history, "Pesan terbaru")
 
-        assertFalse(result.contains("Pesan ke-1"))
+        assertFalse(Regex("(?m)^Pengguna: Pesan ke-1$").containsMatchIn(result))
         assertTrue(result.contains("Pesan ke-5"))
         assertTrue(result.contains("Pesan ke-10"))
     }
