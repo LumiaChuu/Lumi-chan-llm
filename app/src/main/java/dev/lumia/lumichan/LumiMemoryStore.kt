@@ -29,7 +29,7 @@ data class LumiMemory(
 
 /**
  * User-approved long-term memories, encrypted with an AES-256-GCM key held by
- * Android Keystore. Legacy plaintext JSON is migrated on its first successful read.
+ * Android Keystore. Unencrypted legacy payloads at this path are migrated on read.
  */
 internal class LumiMemoryStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, FILE_NAME))
@@ -114,7 +114,7 @@ internal class LumiMemoryStore(context: Context) {
         val pattern = Regex("(?i)^\\s*(?:tolong\\s+)?(?:lupakan|hapus\\s+(?:ingatan|memori)(?:\\s+tentang)?|forget)\\s*[:,-]?\\s*(.+)$")
         val query = pattern.matchEntire(text.trim())?.groupValues?.getOrNull(1)?.trim()
             ?.trimEnd('.', '!', '?') ?: return null
-        return query.takeIf { it.isNotBlank() && it.length <= MAX_CONTENT_LENGTH }
+        return query.takeIf { it.length >= 3 && it.length <= MAX_CONTENT_LENGTH }
     }
 
     fun isForgetAllRequest(text: String): Boolean {
