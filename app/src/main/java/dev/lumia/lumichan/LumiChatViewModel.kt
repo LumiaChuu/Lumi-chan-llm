@@ -204,9 +204,10 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         if (_uiState.value.isBusy || _uiState.value.isGenerating) return
         viewModelScope.launch {
             try {
-                savedMemories = savedMemories.filterNot { it.id == memoryId }
-                memoryStore.save(savedMemories)
-                _uiState.update { it.copy(memories = savedMemories, status = "Memori dihapus", statusIsError = false) }
+                val updated = savedMemories.filterNot { it.id == memoryId }
+                memoryStore.save(updated)
+                savedMemories = updated
+                _uiState.update { it.copy(memories = updated, status = "Memori dihapus", statusIsError = false) }
             } catch (e: Exception) {
                 LumiDiagnostics.record(appContext, "Memory delete failed", error = e)
                 _uiState.update { it.copy(status = "Gagal menghapus memori", statusIsError = true) }
