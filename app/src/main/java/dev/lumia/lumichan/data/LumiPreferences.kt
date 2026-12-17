@@ -1,0 +1,15 @@
+package dev.lumia.lumichan.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+
+/** Single app-wide DataStore instance for lightweight user preferences. */
+val Context.lumiDataStore: DataStore<Preferences> by preferencesDataStore(name = "lumi_prefs")
+
+object LumiPrefKeys {
+    val ACTIVE_MODEL_PATH = stringPreferencesKey("active_model_path")
+    val SYSTEM_PROMPT = stringPreferencesKey("system_prompt")
+}

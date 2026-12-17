@@ -3,6 +3,7 @@ package dev.lumia.lumichan
 import android.content.Context
 import com.arm.aichat.AiChat
 import com.arm.aichat.InferenceEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -14,6 +15,10 @@ import kotlinx.coroutines.withTimeout
  *
  * The upstream cleanUp() API is synchronous and internally blocks while native
  * resources are released, so it must never run on the main thread.
+ *
+ * The underlying [InferenceEngine] is a process-wide singleton. Its `destroy()`
+ * permanently cancels the library's internal scope, so this adapter never calls
+ * it; switching models always goes through [unloadModel] + [loadModel].
  */
 class LlamaCppEngine(context: Context) : LocalLlmEngine {
     private val engine = AiChat.getInferenceEngine(context.applicationContext)
@@ -64,10 +69,6 @@ class LlamaCppEngine(context: Context) : LocalLlmEngine {
         if (finalState is InferenceEngine.State.Error) {
             throw finalState.exception
         }
-    }
-
-    override fun close() {
-        engine.destroy()
     }
 
     private suspend fun awaitInitialized() {
