@@ -10,6 +10,7 @@ Android-first, fully offline local AI assistant. Initial target: POCO F5 (Snapdr
 - Model copy into app-private storage with `.part` temp files and cleanup on failure/cancellation
 - Model library with listing, switching, and deletion, plus rollback to the previous model if a new one fails to load
 - Active model and custom system prompt persisted in DataStore and restored on next launch
+- Privacy-conscious diagnostics log (device/memory/error metadata only, never chat text) with export through the document picker
 - llama.cpp Android binding pinned as a Git submodule
 - Kotlin adapter for model loading, system prompt, token streaming, and cleanup
 - Legacy native-library packaging (`extractNativeLibs=true`) verified in CI so GGML CPU backends can be loaded with `dlopen()`
@@ -98,6 +99,12 @@ The app consumes the upstream Android library in examples/llama.android/lib. Its
 ## Privacy
 
 The app manifest declares no INTERNET permission. Model inference is local; no cloud fallback is implemented. Import uses Android's document picker and stores the copied model in app-private storage.
+
+## Diagnostics
+
+The app keeps a bounded (512 KB) diagnostics log in app-private storage (`filesDir/diagnostics/lumi-debug.log`). It records event names, device/build metadata, available memory, model file name/size, and exception type/message for import, load, inference, delete, and prompt failures. Chat messages, user prompts, and system prompts are never logged.
+
+Export it from **Pengaturan → Ekspor log diagnostik**; the log is written only to the document you choose through Android's document picker.
 
 ## License
 
