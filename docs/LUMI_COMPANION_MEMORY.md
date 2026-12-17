@@ -43,7 +43,7 @@ This is encryption at rest, not protection against a compromised/rooted device o
 
 ## Current scope and limitations
 
-This feature persists approved personal memories across launches. It does **not** yet persist the full chat transcript or restore llama.cpp's native conversation state after a process restart. The native binding currently starts a fresh inference context after model reload. Conversation persistence and safe context restoration remain a separate implementation phase.
+This feature persists approved personal memories and the active chat transcript across launches. The native binding still starts a fresh inference context after a process/model reload, so the app restores the transcript in the UI and rehydrates up to six recent messages (maximum 2,400 characters) into the first prompt. It does not restore llama.cpp's native KV cache or exact runtime state. The transcript is encrypted separately with AES-256-GCM and Android Keystore, and is bounded to 80 messages / 32,000 characters. Starting a new chat or explicitly reloading/changing the model clears the active transcript.
 
 The retrieval layer is deliberately lexical to keep RAM, storage, and first-token overhead low on the POCO F5 8 GB target. Embedding-based semantic retrieval is deferred until real usage shows that keyword retrieval is insufficient.
 
@@ -53,6 +53,7 @@ Unit tests cover:
 - unchanged prompt behavior when no memories are relevant;
 - bounded memory context assembly;
 - resistance to newline/closing-tag injection from memory text;
-- stable persona identity and relationship boundaries.
+- stable persona identity and relationship boundaries;
+- recent conversation-context restoration, bounded turns, and delimiter sanitization.
 
 Device verification is still required for Android Keystore AES-GCM behavior, encrypted-file persistence across app restarts, migration behavior, and inference quality on the POCO F5.
