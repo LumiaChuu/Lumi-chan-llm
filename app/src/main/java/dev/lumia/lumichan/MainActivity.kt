@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
@@ -148,10 +149,16 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         onClick = { modelsOpen = true },
                         enabled = !state.isGenerating,
                     ) { Text("Model") }
-                    TextButton(
+                    IconButton(
                         onClick = { memoriesOpen = true },
                         enabled = !state.isGenerating,
-                    ) { Text("Memori (${state.memories.size})") }
+                    ) {
+                        Icon(
+                            Icons.Default.Bookmark,
+                            contentDescription = "Memori (${state.memories.size})",
+                            tint = Accent,
+                        )
+                    }
                     TextButton(
                         onClick = { settingsOpen = true },
                         enabled = canInteract,
