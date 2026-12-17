@@ -306,7 +306,8 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                             shape = RoundedCornerShape(16.dp),
                         ) {
                             Text(
-                                message.text.ifEmpty { if (state.isGenerating) "…" else "" },
+                                (if (message.fromUser) message.text else LumiResponseFilter.sanitizeComplete(message.text))
+                    .ifEmpty { if (state.isGenerating) "…" else "" },
                                 Modifier.padding(12.dp),
                                 color = Color.White,
                                 fontSize = 14.sp,
