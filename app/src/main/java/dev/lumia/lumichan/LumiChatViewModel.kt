@@ -744,11 +744,12 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
         val error = loadIntoRuntime(savedPath, savedPrompt, preserveConversation = true)
         if (error == null) {
+            // Keep the transcript restored before model loading. Replacing it with
+            // a greeting here made every relaunch appear to erase chat history.
             _uiState.update {
                 it.copy(
                     isBusy = false,
                     isModelReady = true,
-                    messages = listOf(greetingMessage()),
                     status = "Model aktif · inference lokal",
                     statusIsError = false,
                 )
