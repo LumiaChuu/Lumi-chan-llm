@@ -44,7 +44,7 @@ internal object LumiConversationContextBuilder {
                 char == '<' -> append('‹')
                 char == '>' -> append('›')
                 char == '\n' || char == '\r' || char == '\t' -> append(' ')
-                char.isISOControl() -> Unit
+                Character.isISOControl(char) -> Unit
                 else -> append(char)
             }
         }
