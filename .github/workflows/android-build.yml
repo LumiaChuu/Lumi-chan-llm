@@ -58,9 +58,10 @@ jobs:
           MANIFEST_XML="$("$AAPT" dump xmltree "$APK" AndroidManifest.xml)"
           echo "$MANIFEST_XML" | grep -i 'extractNativeLibs' || true
 
-          # aapt may render a compiled Android boolean as "true" or 0xffffffff.
+          # aapt renders a compiled Android boolean as "true" or 0xffffffff
+          # after a type annotation, e.g. "(type 0x12)0xffffffff".
           # Accept both encodings, but fail if the attribute is absent or false.
-          if ! grep -Eiq 'extractNativeLibs.*(=true|=0xffffffff)' <<< "$MANIFEST_XML"; then
+          if ! grep -Eiq 'extractNativeLibs.*(true|0xffffffff)' <<< "$MANIFEST_XML"; then
             echo "::error::APK manifest must set android:extractNativeLibs=true for GGML backend dlopen scanning"
             exit 1
           fi
