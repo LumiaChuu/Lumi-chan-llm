@@ -20,7 +20,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal data class LumiMemory(
+data class LumiMemory(
     val id: String,
     val category: String,
     val content: String,
@@ -104,6 +104,21 @@ internal class LumiMemoryStore(context: Context) {
             else -> "Personal"
         }
         return LumiMemory(UUID.randomUUID().toString(), category, content, System.currentTimeMillis())
+    }
+
+    fun extractForgetQuery(text: String): String? {
+        val pattern = Regex("(?i)^\\\\s*(?:tolong\\\\s+)?(?:lupakan|hapus\\\\s+(?:ingatan|memori)(?:\\\\s+tentang)?|forget)\\\\s*[:,-]?\\\\s*(.+)$")
+        val query = pattern.matchEntire(text.trim())?.groupValues?.getOrNull(1)?.trim()
+            ?.trimEnd('.', '!', '?') ?: return null
+        return query.takeIf { it.isNotBlank() && it.length <= MAX_CONTENT_LENGTH }
+    }
+
+    fun isForgetAllRequest(text: String): Boolean {
+        val normalized = text.lowercase(Locale.ROOT)
+        return listOf(
+            "hapus semua ingatan", "hapus semua memori", "lupakan semuanya",
+            "lupakan semua yang kamu ingat", "forget all memories",
+        ).any(normalized::contains)
     }
 
     fun upsert(existing: List<LumiMemory>, candidate: LumiMemory): List<LumiMemory> {
