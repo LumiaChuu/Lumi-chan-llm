@@ -131,7 +131,15 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
         generationJob = viewModelScope.launch {
             try {
-                updateMemoryForPrompt(prompt)
+                val memoryReply = updateMemoryForPrompt(prompt)
+                if (memoryReply != null) {
+                    _uiState.update { state ->
+                        state.copy(messages = state.messages.map { item ->
+                            if (item.id == assistantId) item.copy(text = memoryReply) else item
+                        })
+                    }
+                    return@launch
+                }
                 val contextualPrompt = LumiContextBuilder.buildUserPrompt(
                     prompt,
                     memoryStore.relevant(savedMemories, prompt),
@@ -170,33 +178,51 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private suspend fun updateMemoryForPrompt(prompt: String) {
-        try {
+    private suspend fun updateMemoryForPrompt(prompt: String): String? {
+        val forgetAll = memoryStore.isForgetAllRequest(prompt)
+        val forgetQuery = memoryStore.extractForgetQuery(prompt)
+        val rememberRequest = memoryStore.isExplicitMemoryRequest(prompt)
+        if (!forgetAll && forgetQuery == null && !rememberRequest) return null
+
+        return try {
             when {
-                memoryStore.isForgetAllRequest(prompt) -> {
+                forgetAll -> {
                     memoryStore.save(emptyList())
                     savedMemories = emptyList()
+                    _uiState.update { it.copy(memories = emptyList()) }
+                    "Siap, semua memori yang tersimpan sudah aku hapus. 🌸"
                 }
-                memoryStore.extractForgetQuery(prompt) != null -> {
-                    val query = requireNotNull(memoryStore.extractForgetQuery(prompt))
-                    savedMemories = memoryStore.forget(savedMemories, query)
-                    memoryStore.save(savedMemories)
+                forgetQuery != null -> {
+                    val updated = memoryStore.forget(savedMemories, forgetQuery)
+                    val removedCount = savedMemories.size - updated.size
+                    memoryStore.save(updated)
+                    savedMemories = updated
+                    _uiState.update { it.copy(memories = updated) }
+                    if (removedCount > 0) "Sudah aku lupakan, ya. ✨"
+                    else "Aku tidak menemukan memori tentang itu, jadi tidak ada yang perlu dihapus."
                 }
-                memoryStore.extractExplicitRequest(prompt) != null -> {
-                    val candidate = requireNotNull(memoryStore.extractExplicitRequest(prompt))
-                    savedMemories = memoryStore.upsert(savedMemories, candidate)
-                    memoryStore.save(savedMemories)
+                rememberRequest -> {
+                    val candidate = memoryStore.extractExplicitRequest(prompt)
+                    if (candidate == null) {
+                        "Aku tidak menyimpan catatan itu karena isinya terlalu panjang atau termasuk informasi sensitif. Aku tetap bisa membahasnya di percakapan ini."
+                    } else {
+                        val updated = memoryStore.upsert(savedMemories, candidate)
+                        memoryStore.save(updated)
+                        savedMemories = updated
+                        _uiState.update { it.copy(memories = updated) }
+                        "Siap, aku simpan sebagai memori supaya bisa mengingatnya di obrolan berikutnya. 🌸"
+                    }
                 }
+                else -> null
             }
-            _uiState.update { it.copy(memories = savedMemories) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Memory failures must never prevent normal chat inference.
             LumiDiagnostics.record(appContext, "Memory update failed", error = e)
             _uiState.update {
-                it.copy(status = "Memori gagal diperbarui · percakapan tetap berjalan", statusIsError = true)
+                it.copy(status = "Memori gagal diperbarui", statusIsError = true)
             }
+            "Yabai, aku belum berhasil memperbarui memori karena penyimpanan mengalami kendala. Coba lagi sebentar, ya."
         }
     }
 
