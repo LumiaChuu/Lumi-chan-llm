@@ -57,3 +57,11 @@ The app minSdk is aligned to API 33. Confirm the Android SDK, NDK, and CMake pac
 ## Offline behavior
 
 The app has no INTERNET permission and does not implement cloud inference. Model files are imported through Android's document picker and copied into app-private storage. Initial source checkout and Gradle/native dependency resolution still require network access; the installed app's model inference is intended to work offline.
+
+## App state and packaging notes
+
+- `LumiChatViewModel` keeps UI state in a `StateFlow` and is the only caller of `LocalLlmEngine`. `MainActivity` contains composables only.
+- Imported models live in `filesDir/models`. Imports are streamed to `<name>.gguf.part` with progress/cancellation, validated by `GgufValidator` (magic, version 1..3, non-zero tensor and metadata counts), then renamed.
+- The active model path and system prompt are persisted with DataStore and restored on launch. Conversation messages are session-only: llama.cpp context is not persisted and cannot be restored by the pinned binding, so the UI conversation resets whenever the native context resets (model load, switch, prompt change, or New chat).
+- The upstream `InferenceEngine` is a process-wide singleton and its `destroy()` permanently cancels the binding's internal scope. The app therefore never calls `destroy()`; it switches models with `unloadModel()` + `loadModel()`.
+- `app/build.gradle.kts` sets `packaging.jniLibs.useLegacyPackaging = true` and the manifest declares `android:extractNativeLibs="true"`. CI verifies both the manifest attribute and the packaged GGML CPU backend in the debug APK.
