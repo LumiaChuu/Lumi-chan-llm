@@ -154,10 +154,23 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 } else {
                     memoryContextPrompt
                 }
+                val responseFilter = LumiResponseFilter()
                 engine.generate(contextualPrompt, MAX_GENERATION_TOKENS).collect { token ->
+                    val visibleText = responseFilter.append(token)
+                    if (visibleText.isNotEmpty()) {
+                        _uiState.update { state ->
+                            val updated = state.messages.map { message ->
+                                if (message.id == assistantId) message.copy(text = message.text + visibleText) else message
+                            }
+                            state.copy(messages = updated)
+                        }
+                    }
+                }
+                val trailingText = responseFilter.finish()
+                if (trailingText.isNotEmpty()) {
                     _uiState.update { state ->
                         val updated = state.messages.map { message ->
-                            if (message.id == assistantId) message.copy(text = message.text + token) else message
+                            if (message.id == assistantId) message.copy(text = message.text + trailingText) else message
                         }
                         state.copy(messages = updated)
                     }
