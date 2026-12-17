@@ -159,6 +159,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             } catch (e: Exception) {
                 runtimeLoaded = false
                 val message = e.message ?: e.javaClass.simpleName
+                LumiDiagnostics.record(appContext, "Inference failed", error = e)
                 _uiState.update { state ->
                     val updated = state.messages.map { item ->
                         if (item.id != assistantId) item
@@ -261,6 +262,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 }
                 throw e
             } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Model import failed", error = e)
                 _uiState.update {
                     it.copy(
                         isBusy = false,
@@ -377,10 +379,36 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Model delete failed", error = e)
                 _uiState.update {
                     it.copy(
                         isBusy = false,
                         status = "Gagal menghapus model: ${e.message ?: e.javaClass.simpleName}",
+                        statusIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Copies the app-private diagnostics log to a user-picked document.
+     * The log never contains chat messages, user prompts, or system prompts.
+     */
+    fun exportDiagnostics(destination: Uri) {
+        if (_uiState.value.isBusy) return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { LumiDiagnostics.export(appContext, destination) }
+                LumiDiagnostics.record(appContext, "Diagnostics exported")
+                _uiState.update { it.copy(status = "Log diagnostik diekspor", statusIsError = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Diagnostics export failed", error = e)
+                _uiState.update {
+                    it.copy(
+                        status = "Gagal mengekspor log: ${e.message ?: e.javaClass.simpleName}",
                         statusIsError = true,
                     )
                 }
@@ -635,11 +663,13 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             engine.unloadModel()
             engine.loadModel(path, prompt)
             runtimeLoaded = true
+            LumiDiagnostics.record(appContext, "Model loaded", modelFile = File(path))
             null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             runtimeLoaded = false
+            LumiDiagnostics.record(appContext, "Model load failed", error = e, modelFile = File(path))
             e
         }
     }

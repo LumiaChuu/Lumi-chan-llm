@@ -110,6 +110,11 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importModel(uri)
     }
+    val logExporter = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) viewModel.exportDiagnostics(uri)
+    }
 
     val canInteract = !state.isBusy && !state.isGenerating
     val canType = state.isModelReady && !state.isGenerating && !state.isBusy
@@ -314,6 +319,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         SettingsDialog(
             state = state,
             onSave = { prompt -> viewModel.saveSystemPrompt(prompt) },
+            onExportLog = { logExporter.launch("lumi-debug.log") },
             onDismiss = { settingsOpen = false },
         )
     }
@@ -389,6 +395,7 @@ private fun ModelsDialog(
 private fun SettingsDialog(
     state: ChatUiState,
     onSave: (String) -> Unit,
+    onExportLog: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var draft by remember(state.systemPrompt) { mutableStateOf(state.systemPrompt) }
@@ -416,6 +423,13 @@ private fun SettingsDialog(
                     enabled = !blocked && draft != DEFAULT_SYSTEM_PROMPT,
                     onClick = { draft = DEFAULT_SYSTEM_PROMPT },
                 ) { Text("Kembalikan ke default") }
+                TextButton(
+                    enabled = !blocked,
+                    onClick = {
+                        onExportLog()
+                        onDismiss()
+                    },
+                ) { Text("Ekspor log diagnostik") }
             }
         },
         confirmButton = {
