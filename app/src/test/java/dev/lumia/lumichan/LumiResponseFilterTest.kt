@@ -38,6 +38,27 @@ class LumiResponseFilterTest {
     }
 
     @Test
+    fun removesLeadingThinkingProcessSectionAndKeepsFinalAnswer() {
+        val filter = LumiResponseFilter()
+        val visible = buildString {
+            append(filter.append("Thinking Pro"))
+            append(filter.append("cess: reasoning panjang"))
+            append(filter.append("Final An"))
+            append(filter.append("swer: Halo, aku Lumi!"))
+            append(filter.finish())
+        }
+
+        assertEquals(" Halo, aku Lumi!", visible)
+    }
+
+    @Test
+    fun doesNotSuppressAnOrdinarySentenceBeginningWithThinking() {
+        val text = "Thinking about this, I would choose option A."
+
+        assertEquals(text, LumiResponseFilter.sanitizeComplete(text))
+    }
+
+    @Test
     fun preservesOrdinaryWordsAboutThinkingAndAnalysis() {
         val text = "Aku sedang berpikir tentang analisis ini."
 
