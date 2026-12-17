@@ -412,6 +412,7 @@ private fun MemoriesDialog(
     onClearAll: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var confirmClearAll by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Memori Lumi") },
@@ -454,11 +455,30 @@ private fun MemoriesDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Selesai") } },
         dismissButton = {
-            TextButton(enabled = memories.isNotEmpty(), onClick = onClearAll) {
+            TextButton(enabled = memories.isNotEmpty(), onClick = { confirmClearAll = true }) {
                 Text("Hapus semua")
             }
         },
     )
+
+    if (confirmClearAll) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAll = false },
+            title = { Text("Hapus semua memori?") },
+            text = { Text("Semua catatan personal Lumi akan dihapus permanen dari penyimpanan lokal.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onClearAll()
+                        confirmClearAll = false
+                    },
+                ) { Text("Hapus permanen") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearAll = false }) { Text("Batal") }
+            },
+        )
+    }
 }
 
 @Composable
