@@ -33,7 +33,6 @@ data class LumiMemory(
  */
 internal class LumiMemoryStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, FILE_NAME))
-    private val appContext = context.applicationContext
 
     suspend fun load(): List<LumiMemory> = withContext(Dispatchers.IO) {
         val raw = readDecryptedOrLegacy() ?: return@withContext emptyList()
@@ -107,7 +106,7 @@ internal class LumiMemoryStore(context: Context) {
     }
 
     fun extractForgetQuery(text: String): String? {
-        val pattern = Regex("(?i)^\\\\s*(?:tolong\\\\s+)?(?:lupakan|hapus\\\\s+(?:ingatan|memori)(?:\\\\s+tentang)?|forget)\\\\s*[:,-]?\\\\s*(.+)$")
+        val pattern = Regex("(?i)^\\s*(?:tolong\\s+)?(?:lupakan|hapus\\s+(?:ingatan|memori)(?:\\s+tentang)?|forget)\\s*[:,-]?\\s*(.+)$")
         val query = pattern.matchEntire(text.trim())?.groupValues?.getOrNull(1)?.trim()
             ?.trimEnd('.', '!', '?') ?: return null
         return query.takeIf { it.isNotBlank() && it.length <= MAX_CONTENT_LENGTH }
@@ -140,6 +139,13 @@ internal class LumiMemoryStore(context: Context) {
 
     /** Bounded lexical retrieval: no embedding model and no extra LLM call. */
     fun relevant(memories: List<LumiMemory>, query: String, limit: Int = 4): List<LumiMemory> {
+        val asksForMemoryOverview = listOf(
+            "apa yang kamu ingat", "apa saja yang kamu ingat", "ingat tentang aku",
+            "apa yang kamu ketahui tentang aku", "what do you remember",
+        ).any(query.lowercase(Locale.ROOT)::contains)
+        if (asksForMemoryOverview) {
+            return memories.sortedByDescending { it.updatedAt }.take(limit.coerceIn(1, MAX_RETRIEVAL))
+        }
         val queryTerms = terms(query)
         if (queryTerms.isEmpty()) return emptyList()
         return memories.mapNotNull { memory ->
