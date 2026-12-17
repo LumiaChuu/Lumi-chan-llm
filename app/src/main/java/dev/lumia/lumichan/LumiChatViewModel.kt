@@ -15,6 +15,7 @@ import dev.lumia.lumichan.gguf.GgufValidator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -668,7 +669,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             inputStream.use { input ->
                 temporary.outputStream().use { output ->
                     while (true) {
-                        ensureActive()
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
