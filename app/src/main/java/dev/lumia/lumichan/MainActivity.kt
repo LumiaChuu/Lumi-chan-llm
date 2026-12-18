@@ -632,7 +632,7 @@ private fun CloudApiDialog(
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
-                    label = { Text(if (state.cloudConfigured) "API key baru (masukkan untuk menyimpan)" else "API key") },
+                    label = { Text(if (state.cloudConfigured && provider == state.cloudProvider) "API key (kosongkan untuk memakai key tersimpan)" else "API key") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
@@ -661,7 +661,9 @@ private fun CloudApiDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = !blocked && apiKey.isNotBlank() && model.isNotBlank() && baseUrl.startsWith("https://"),
+                enabled = !blocked &&
+                    (apiKey.isNotBlank() || (state.cloudConfigured && provider == state.cloudProvider)) &&
+                    model.isNotBlank() && baseUrl.startsWith("https://"),
                 onClick = {
                     onSave(CloudApiConfig(provider, baseUrl.trim(), model.trim(), apiKey.trim()))
                     onDismiss()

@@ -299,21 +299,30 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         if (_uiState.value.isBusy || _uiState.value.isGenerating) return
         viewModelScope.launch {
             try {
-                config.validate()
-                withContext(Dispatchers.IO) { cloudApiKeyStore.save(config) }
-                cloudConfig = config
-                cloudEngine = CloudLlmEngine(config, _uiState.value.systemPrompt)
+                val effectiveConfig = if (config.apiKey.isBlank()) {
+                    val existing = cloudConfig
+                    require(existing != null && existing.provider == config.provider) {
+                        "Masukkan API key untuk provider yang dipilih."
+                    }
+                    config.copy(apiKey = existing.apiKey)
+                } else {
+                    config
+                }
+                effectiveConfig.validate()
+                withContext(Dispatchers.IO) { cloudApiKeyStore.save(effectiveConfig) }
+                cloudConfig = effectiveConfig
+                cloudEngine = CloudLlmEngine(effectiveConfig, _uiState.value.systemPrompt)
                 appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
                 _uiState.update {
                     it.copy(
                         cloudConfigured = true,
                         useCloudApi = true,
-                        cloudProvider = config.provider,
-                        cloudModel = config.model,
-                        cloudBaseUrl = config.baseUrl,
+                        cloudProvider = effectiveConfig.provider,
+                        cloudModel = effectiveConfig.model,
+                        cloudBaseUrl = effectiveConfig.baseUrl,
                         isModelReady = true,
                         modelName = config.model,
-                        status = "Cloud aktif · ${config.provider.displayName}",
+                        status = "Cloud aktif · ${effectiveConfig.provider.displayName}",
                         statusIsError = false,
                     )
                 }

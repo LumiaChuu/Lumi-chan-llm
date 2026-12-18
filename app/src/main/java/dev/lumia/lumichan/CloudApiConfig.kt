@@ -3,7 +3,7 @@ package dev.lumia.lumichan
 enum class CloudApiProvider(val displayName: String, val defaultBaseUrl: String, val defaultModel: String) {
     OPENAI("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
     OPENROUTER("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini"),
-    GEMINI("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
+    GEMINI("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-4-hydrogen"),
     CUSTOM("Custom API", "", "");
 
     companion object {
@@ -28,6 +28,11 @@ data class CloudApiConfig(
         }
         require(!normalized.contains('?') && !normalized.contains('#')) {
             "Endpoint tidak boleh berisi query atau fragment."
+        }
+        val endpoint = java.net.URI(normalized)
+        require(endpoint.scheme.equals("https", ignoreCase = true) &&
+            !endpoint.host.isNullOrBlank() && endpoint.userInfo == null) {
+            "Endpoint HTTPS harus memiliki host yang valid dan tidak boleh menyertakan kredensial."
         }
         require(normalized.length <= 500) { "Endpoint terlalu panjang." }
     }
