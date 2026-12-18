@@ -531,7 +531,11 @@ private fun SettingsDialog(
                     enabled = !blocked,
                 )
                 Text(
-                    "Menyimpan prompt akan memuat ulang model dan memulai percakapan baru karena konteks native ikut direset. Temperature dan context size masih memakai default upstream.",
+                    if (state.useCloudApi) {
+                        "Prompt cloud diperbarui tanpa memuat ulang model. Riwayat percakapan tetap digunakan."
+                    } else {
+                        "Menyimpan prompt akan memuat ulang model dan memulai percakapan baru karena konteks native ikut direset. Temperature dan context size masih memakai default upstream."
+                    },
                     color = Muted,
                     fontSize = 11.sp,
                 )

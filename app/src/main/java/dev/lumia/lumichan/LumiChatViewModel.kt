@@ -158,10 +158,12 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     prompt,
                     memoryStore.relevant(savedMemories, prompt),
                 )
-                val contextualPrompt = if (restoreHistoryOnNextPrompt) {
-                    LumiConversationContextBuilder.buildUserPrompt(previousMessages, memoryContextPrompt)
-                } else {
-                    memoryContextPrompt
+                val contextualPrompt = when {
+                    snapshot.useCloudApi ->
+                        LumiConversationContextBuilder.buildUserPrompt(previousMessages, memoryContextPrompt)
+                    restoreHistoryOnNextPrompt ->
+                        LumiConversationContextBuilder.buildUserPrompt(previousMessages, memoryContextPrompt)
+                    else -> memoryContextPrompt
                 }
                 val responseFilter = LumiResponseFilter()
                 engine.generate(contextualPrompt, MAX_GENERATION_TOKENS).collect { token ->
@@ -734,9 +736,11 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             }
             val error = loadIntoRuntime(path, snapshot.systemPrompt)
             if (error == null) {
+                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
                 _uiState.update {
                     it.copy(
                         isBusy = false,
+                        useCloudApi = false,
                         isModelReady = true,
                         messages = listOf(greetingMessage()),
                         status = "Model dimuat ulang · percakapan baru",
