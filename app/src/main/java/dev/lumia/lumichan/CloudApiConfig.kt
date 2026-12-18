@@ -1,0 +1,48 @@
+package dev.lumia.lumichan
+
+enum class CloudApiProvider(val displayName: String, val defaultBaseUrl: String, val defaultModel: String) {
+    OPENAI("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
+    OPENROUTER("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini"),
+    GEMINI("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
+    CUSTOM("Custom API", "", "");
+
+    companion object {
+        fun fromId(value: String): CloudApiProvider =
+            entries.firstOrNull { it.name == value } ?: OPENAI
+    }
+}
+
+/** API credentials are kept only in the encrypted local store, never in UI state or logs. */
+data class CloudApiConfig(
+    val provider: CloudApiProvider,
+    val baseUrl: String,
+    val model: String,
+    val apiKey: String,
+) {
+    fun validate() {
+        require(apiKey.isNotBlank()) { "API key wajib diisi." }
+        require(model.isNotBlank()) { "Nama model wajib diisi." }
+        val normalized = baseUrl.trim().trimEnd('/')
+        require(normalized.startsWith("https://", ignoreCase = true)) {
+            "Endpoint harus menggunakan HTTPS."
+        }
+        require(!normalized.contains('?') && !normalized.contains('#')) {
+            "Endpoint tidak boleh berisi query atau fragment."
+        }
+        val endpoint = java.net.URI(normalized)
+        require(endpoint.scheme.equals("https", ignoreCase = true) &&
+            !endpoint.host.isNullOrBlank() && endpoint.userInfo == null) {
+            "Endpoint HTTPS harus memiliki host yang valid dan tidak boleh menyertakan kredensial."
+        }
+        require(normalized.length <= 500) { "Endpoint terlalu panjang." }
+    }
+
+    override fun toString(): String =
+        "CloudApiConfig(provider=$provider, baseUrl=$baseUrl, model=$model, apiKey=[REDACTED])"
+
+    fun chatCompletionsUrl(): String {
+        validate()
+        val base = baseUrl.trim().trimEnd('/')
+        return if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
+    }
+}

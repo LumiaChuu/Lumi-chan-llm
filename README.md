@@ -1,29 +1,34 @@
 # Lumi-chan LLM
 
-Android-first, fully offline local AI assistant. Initial target: POCO F5 (Snapdragon 7+ Gen 2, 8 GB RAM).
+Android-first local AI companion with an optional, explicitly configured cloud API mode. Initial target: POCO F5 (Snapdragon 7+ Gen 2, 8 GB RAM).
 
 ## Current implementation
 
-- Jetpack Compose chat UI backed by a `LumiChatViewModel` (`StateFlow` UI state)
-- GGUF import through Android Storage Access Framework with progress, cancellation, free-space check, and streaming copy
-- GGUF header validation (magic, format version, tensor/metadata counts) before a model enters the library
-- Model copy into app-private storage with `.part` temp files and cleanup on failure/cancellation
-- Model library with listing, switching, and deletion, plus rollback to the previous model if a new one fails to load
-- Active model and custom system prompt persisted in DataStore and restored on next launch
-- Privacy-conscious diagnostics log (device/memory/error metadata only, never chat text) with export through the document picker
+- Jetpack Compose chat UI backed by `LumiChatViewModel` (`StateFlow` UI state)
+- **Local inference:** GGUF import through Android Storage Access Framework with progress, cancellation, free-space check, streaming copy, and GGUF header validation
+- Model library in app-private storage with listing, switching, deletion, and rollback to the previous model if a new one fails to load
+- **Cloud inference (opt-in):** OpenAI, OpenRouter, Google Gemini (OpenAI-compatible endpoint), and custom HTTPS OpenAI-compatible endpoints via the **API** dialog
+- API profile and key encrypted with AES-256-GCM using an Android Keystore key; the key is never shown in UI state or diagnostics
+- **Lumi persona:** canonical companion persona in `LumiPersona.kt` (creator Ororaiss, Indonesian voice, honest AI boundaries)
+- **Encrypted memory:** explicit `Ingat:` / `Lupakan:` / `Hapus semua ingatan` commands, bounded lexical retrieval, review/delete UI (see `docs/LUMI_COMPANION_MEMORY.md`)
+- **Encrypted chat history:** active transcript persisted across launches and bounded recent context rehydrated into the first prompt after a model load (see `docs/LUMI_CHAT_HISTORY.md`)
+- Streamed reasoning-filter guards so explicit reasoning markers are not shown in chat
+- Privacy-conscious diagnostics log (device/memory/error metadata only, never chat text, memories, prompts, or API keys) with export through the document picker
 - llama.cpp Android binding pinned as a Git submodule
-- Kotlin adapter for model loading, system prompt, token streaming, and cleanup
 - Legacy native-library packaging (`extractNativeLibs=true`) verified in CI so GGML CPU backends can be loaded with `dlopen()`
-- Unit tests for GGUF header validation run in CI
+- Unit tests run in CI
 
-**Validation status:** the debug APK builds and unit tests pass in GitHub Actions. Physical-device behavior has not yet been verified on a POCO F5; treat model loading, switching, cancellation, and sustained inference as requiring on-device validation.
+**Validation status:** the debug APK builds and JVM unit tests pass in GitHub Actions. Physical-device behavior (model loading, switching, cancellation, sustained inference, Keystore encryption across relaunch, and real cloud API calls) requires on-device verification. Cloud API calls need user-supplied credentials and are not exercised by unit tests.
 
 ## Architecture notes
 
 - `LumiChatViewModel` owns chat state and all runtime operations; `MainActivity` only renders state and forwards events.
-- Native llama.cpp keeps conversation context in memory only and the pinned binding cannot save/restore or selectively clear it. Every model (re)load therefore starts a fresh native context, and the UI conversation is reset at the same time so the visible history never claims memory the model does not have. Conversation messages are session-only (they survive configuration changes, not process death).
+- Native llama.cpp keeps conversation state in memory only and the pinned binding cannot save/restore its KV cache. After a fresh model load the UI restores the encrypted transcript and rehydrates a bounded recent portion into the next prompt. Starting a new chat or changing/reloading a model clears the active transcript.
+- Switching between cloud and local reloads the local model so the native context matches the visible transcript.
 - The upstream inference engine is a process-wide singleton whose `destroy()` permanently cancels its internal scope, so the app switches models with `unloadModel()` + `loadModel()` and never calls `destroy()`.
 - Imported models live in `filesDir/models` under sanitized display names; duplicate names get a numeric suffix.
+- The relationship core (`RelationshipEngine`, `RelationshipProfile`) is an isolated, tested Phase 1 foundation and is not yet wired into inference or persistence (`docs/LUMI_HYBRID_RELATIONSHIP.md`).
+- Cloud mode is stateless on-device: each request sends the system prompt, bounded recent transcript, approved memory context, and the latest user message directly to the selected provider.
 
 ## Target device profile
 
@@ -77,34 +82,28 @@ Upstream: https://github.com/ggml-org/llama.cpp
 
 Pinned commit: 08c00f2becc85024ef5cb4d705e402bf9a65b0a0
 
-The app consumes the upstream Android library in examples/llama.android/lib. Its public Kotlin API currently exposes model loading, one system prompt immediately after loading, token streaming, benchmark, and cleanup. It does not expose public controls for context size, thread count, or sampling temperature; those UI controls are intentionally not presented as functional.
-
-## Roadmap
-
-- [x] Android project scaffold and Compose UI
-- [x] Local GGUF import
-- [x] Pinned llama.cpp Android binding
-- [x] Kotlin inference adapter
-- [x] Token streaming and Flow cancellation path
-- [x] Debug APK build verification in GitHub Actions
-- [ ] POCO F5 profiling: speed, RAM, thermals, battery
-- [x] GGUF header validation during import (magic, version, tensor/metadata counts)
-- [x] Safe temporary-file import with cleanup on failure/cancellation and import progress
-- [x] Model unload/reset before switching with rollback to the previous model on failure
-- [x] Model library listing, switching, and deletion
-- [x] Active model and system prompt persistence across launches
-- [ ] Persistent conversation history (requires native context save/restore or replay)
-- [ ] Offline vision and speech
+The app consumes the upstream Android library in examples/llama.android/lib. Its public Kotlin API currently exposes model loading, one system prompt immediately after loading, token streaming, benchmark, and cleanup. It does not expose public controls for context size, thread count, or sampling temperature; those UI controls are intentionally not presented as functional. The upstream context size therefore applies to local inference.
 
 ## Privacy
 
-The app manifest declares no INTERNET permission. Model inference is local; no cloud fallback is implemented. Import uses Android's document picker and stores the copied model in app-private storage.
+- **Local mode is fully offline** and works with the declared `INTERNET` permission unused.
+- **Cloud mode is opt-in only:** choosing a provider, entering an API key, and saving the configuration sends prompts, bounded conversation context, and approved memories to that provider. No automatic fallback or silent upload exists.
+- API keys, memories, and chat transcripts are stored in app-private storage encrypted with AES-256-GCM keys held by Android Keystore. This protects data at rest, not against a compromised/rooted device or malicious code running in the app. Do not store passwords, recovery codes, or other secrets.
+- On-device diagnostics never record chat messages, memories, prompts, or API keys. Export is explicit through the document picker.
 
-## Diagnostics
+## Features and commands
 
-The app keeps a bounded (512 KB) diagnostics log in app-private storage (`filesDir/diagnostics/lumi-debug.log`). It records event names, device/build metadata, available memory, model file name/size, and exception type/message for import, load, inference, delete, and prompt failures. Chat messages, user prompts, and system prompts are never logged.
+- **Memory:** `Ingat: ...`, `Lupakan: ...`, `Hapus semua ingatan`; review/delete via the bookmark (Memori) action.
+- **Cloud/local switch:** **API** dialog; shows saved provider and active mode. "Hapus API" removes the encrypted credentials and returns to local mode.
+- **Diagnostics:** **Pengaturan → Ekspor log diagnostik**.
+- **New chat:** `+` action clears the active transcript (and reloads the local model if loaded).
 
-Export it from **Pengaturan → Ekspor log diagnostik**; the log is written only to the document you choose through Android's document picker.
+## Docs
+
+- `docs/LUMI_CHAT_HISTORY.md`
+- `docs/LUMI_COMPANION_MEMORY.md`
+- `docs/LUMI_CLOUD_API.md`
+- `docs/LUMI_HYBRID_RELATIONSHIP.md`
 
 ## License
 
