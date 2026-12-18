@@ -7,7 +7,7 @@
 - Chat history is stored in app-private storage and encrypted with AES-256-GCM using a separate Android Keystore key.
 - The transcript is restored in the chat UI after the app is reopened.
 - Because the current llama.cpp Android binding cannot restore its native KV cache or conversation state, Lumi rehydrates only a bounded recent transcript (up to six messages / 2,400 characters) into the first prompt after a fresh model load.
-- Starting a new chat clears the active transcript. Changing or reloading a model also starts a fresh conversation, matching the app's existing behavior.
+- Starting a new chat clears the active transcript. Changing or reloading a local model also starts a fresh conversation; switching between local and cloud preserves the visible transcript and rehydrates it when returning to local inference.
 
 ## Privacy and failure handling
 

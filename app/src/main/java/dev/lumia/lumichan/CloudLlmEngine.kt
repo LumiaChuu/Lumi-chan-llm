@@ -48,10 +48,6 @@ internal class CloudLlmEngine(
                     .put("messages", messages)
                     .put("max_tokens", maxTokens)
                     .put("stream", true)
-                if (config.provider == CloudApiProvider.GEMINI) {
-                    body.put("reasoning_effort", "low")
-                }
-
                 val connection = (URL(config.chatCompletionsUrl()).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = CONNECT_TIMEOUT_MS

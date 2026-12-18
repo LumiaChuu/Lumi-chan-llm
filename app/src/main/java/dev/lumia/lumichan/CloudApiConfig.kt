@@ -3,7 +3,7 @@ package dev.lumia.lumichan
 enum class CloudApiProvider(val displayName: String, val defaultBaseUrl: String, val defaultModel: String) {
     OPENAI("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
     OPENROUTER("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini"),
-    GEMINI("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-4-hydrogen"),
+    GEMINI("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
     CUSTOM("Custom API", "", "");
 
     companion object {

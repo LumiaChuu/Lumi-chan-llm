@@ -137,8 +137,8 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             TopAppBar(
                 title = {
                     Column {
-                        Text("Lumi-chan", fontWeight = FontWeight.Bold)
-                        Text("LOCAL + CLOUD AI · USER CONTROLLED", color = Muted, fontSize = 10.sp)
+                        Text("Lumi-chan ✦", fontWeight = FontWeight.Bold)
+                        Text("IDOL AI · LOCAL + CLOUD · PRIBADI", color = Muted, fontSize = 10.sp)
                     }
                 },
                 actions = {
@@ -192,7 +192,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         onValueChange = { input = it },
                         modifier = Modifier.weight(1f),
                         placeholder = {
-                            Text(if (state.isModelReady) "Message Lumi-chan…" else "Import a model first…")
+                            Text(if (state.isModelReady) "Cerita atau ngobrol bareng Lumi…" else "Impor model dulu, yuk…")
                         },
                         enabled = canType,
                         maxLines = 4,
@@ -297,7 +297,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                 }
             }
 
-            Text("Conversation", color = Muted, fontSize = 12.sp)
+            Text("Obrolan", color = Muted, fontSize = 12.sp)
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -588,7 +588,7 @@ private fun CloudApiDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("AI Provider & API Key") },
+        title = { Text("Provider AI & API Key") },
         text = {
             Column(
                 modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),

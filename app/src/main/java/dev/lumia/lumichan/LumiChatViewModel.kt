@@ -373,15 +373,43 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
         if (runtimeLoaded) {
             viewModelScope.launch {
-                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
-                _uiState.update {
-                    it.copy(
-                        useCloudApi = false,
-                        isModelReady = true,
-                        modelName = File(path).name,
-                        status = "Local LLM aktif · inference di perangkat",
-                        statusIsError = false,
-                    )
+                // The native context may still hold the conversation from before
+                // the cloud session. Reload it and rehydrate the visible transcript
+                // on the next prompt so local replies stay consistent with the UI.
+                _uiState.update { it.copy(isBusy = true, status = "Beralih ke Local LLM…", statusIsError = false) }
+                val error = loadIntoRuntime(path, snapshot.systemPrompt, preserveConversation = true)
+                if (error == null) {
+                    restoreHistoryOnNextPrompt = _uiState.value.messages.any { it.fromUser }
+                    appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            useCloudApi = false,
+                            isModelReady = true,
+                            modelName = File(path).name,
+                            status = "Local LLM aktif · inference di perangkat",
+                            statusIsError = false,
+                        )
+                    }
+                } else {
+                    val fallbackCloud = cloudConfig != null
+                    if (fallbackCloud) {
+                        appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            useCloudApi = fallbackCloud,
+                            isModelReady = fallbackCloud,
+                            modelName = if (fallbackCloud) cloudConfig?.model else it.modelName,
+                            status = if (fallbackCloud) {
+                                "Model lokal gagal dimuat · kembali ke Cloud API"
+                            } else {
+                                "Model lokal gagal dimuat: ${error.message ?: error.javaClass.simpleName}"
+                            },
+                            statusIsError = true,
+                        )
+                    }
                 }
             }
             return
@@ -390,6 +418,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(isBusy = true, status = "Memuat model lokal…", statusIsError = false) }
             val error = loadIntoRuntime(path, snapshot.systemPrompt, preserveConversation = true)
             if (error == null) {
+                restoreHistoryOnNextPrompt = _uiState.value.messages.any { it.fromUser }
                 appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
                 _uiState.update {
                     it.copy(
@@ -402,12 +431,21 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
             } else {
+                val fallbackCloud = cloudConfig != null
+                if (fallbackCloud) {
+                    appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
+                }
                 _uiState.update {
                     it.copy(
                         isBusy = false,
-                        useCloudApi = cloudConfig != null,
-                        isModelReady = cloudConfig != null,
-                        status = "Model lokal gagal dimuat: ${error.message ?: error.javaClass.simpleName}",
+                        useCloudApi = fallbackCloud,
+                        isModelReady = fallbackCloud,
+                        modelName = if (fallbackCloud) cloudConfig?.model else it.modelName,
+                        status = if (fallbackCloud) {
+                            "Model lokal gagal dimuat · kembali ke Cloud API"
+                        } else {
+                            "Model lokal gagal dimuat: ${error.message ?: error.javaClass.simpleName}"
+                        },
                         statusIsError = true,
                     )
                 }
@@ -422,16 +460,50 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             cloudConfig = null
             cloudEngine = null
             appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
-            val localReady = runtimeLoaded && _uiState.value.activeModelPath != null
+            val localPath = _uiState.value.activeModelPath?.takeIf { storage.exists(it) && runtime != null }
+            if (localPath == null) {
+                _uiState.update {
+                    it.copy(
+                        cloudConfigured = false,
+                        useCloudApi = false,
+                        isModelReady = false,
+                        modelName = null,
+                        status = "API dihapus · pilih model lokal",
+                        statusIsError = false,
+                    )
+                }
+                return@launch
+            }
             _uiState.update {
                 it.copy(
                     cloudConfigured = false,
                     useCloudApi = false,
-                    isModelReady = localReady,
-                    modelName = if (localReady) it.activeModelPath?.let { path -> File(path).name } else null,
-                    status = if (localReady) "API dihapus · kembali ke Local LLM" else "API dihapus · pilih model lokal",
+                    isBusy = true,
+                    status = "API dihapus · memuat ulang model lokal…",
                     statusIsError = false,
                 )
+            }
+            val error = loadIntoRuntime(localPath, _uiState.value.systemPrompt, preserveConversation = true)
+            if (error == null) {
+                restoreHistoryOnNextPrompt = _uiState.value.messages.any { it.fromUser }
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        isModelReady = true,
+                        modelName = File(localPath).name,
+                        status = "API dihapus · kembali ke Local LLM",
+                        statusIsError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        isModelReady = false,
+                        status = "API dihapus · model lokal gagal dimuat: ${error.message ?: error.javaClass.simpleName}",
+                        statusIsError = true,
+                    )
+                }
             }
         }
     }
@@ -486,19 +558,32 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     _uiState.update { it.copy(status = "Gagal memuat model baru · memulihkan model sebelumnya…") }
                     rollbackOk = loadIntoRuntime(previousPath, prompt) == null
                 }
-                if (!rollbackOk) persistActiveModel(null)
+                if (rollbackOk) {
+                    appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+                } else {
+                    persistActiveModel(null)
+                }
+                val fallbackCloud = !rollbackOk && cloudConfig != null
+                if (fallbackCloud) {
+                    appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
+                }
                 val errorMessage = loadError.message ?: loadError.javaClass.simpleName
                 _uiState.update {
                     it.copy(
                         isBusy = false,
-                        isModelReady = rollbackOk,
+                        useCloudApi = fallbackCloud,
+                        isModelReady = rollbackOk || fallbackCloud,
                         activeModelPath = if (rollbackOk) previousPath else null,
-                        modelName = if (rollbackOk) previousPath?.let { path -> File(path).name } else null,
+                        modelName = when {
+                            rollbackOk -> previousPath?.let { path -> File(path).name }
+                            fallbackCloud -> cloudConfig?.model
+                            else -> null
+                        },
                         messages = listOf(greetingMessage()),
-                        status = if (rollbackOk) {
-                            "Gagal memuat model baru ($errorMessage) · model sebelumnya dipulihkan"
-                        } else {
-                            "Gagal memuat model baru: $errorMessage"
+                        status = when {
+                            rollbackOk -> "Gagal memuat model baru ($errorMessage) · model sebelumnya dipulihkan"
+                            fallbackCloud -> "Gagal memuat model baru ($errorMessage) · beralih ke Cloud API"
+                            else -> "Gagal memuat model baru: $errorMessage"
                         },
                         statusIsError = true,
                         models = storage.listModels(),
@@ -572,19 +657,32 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             if (previousPath != null && previousPath != entry.path && storage.exists(previousPath)) {
                 rollbackOk = loadIntoRuntime(previousPath, prompt) == null
             }
-            if (!rollbackOk) persistActiveModel(null)
+            if (rollbackOk) {
+                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+            } else {
+                persistActiveModel(null)
+            }
+            val fallbackCloud = !rollbackOk && cloudConfig != null
+            if (fallbackCloud) {
+                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
+            }
             val errorMessage = error.message ?: error.javaClass.simpleName
             _uiState.update {
                 it.copy(
                     isBusy = false,
-                    isModelReady = rollbackOk,
+                    useCloudApi = fallbackCloud,
+                    isModelReady = rollbackOk || fallbackCloud,
                     activeModelPath = if (rollbackOk) previousPath else null,
-                    modelName = if (rollbackOk) previousPath?.let { path -> File(path).name } else null,
+                    modelName = when {
+                        rollbackOk -> previousPath?.let { path -> File(path).name }
+                        fallbackCloud -> cloudConfig?.model
+                        else -> null
+                    },
                     messages = listOf(greetingMessage()),
-                    status = if (rollbackOk) {
-                        "Gagal memuat ${entry.name} ($errorMessage) · model sebelumnya dipulihkan"
-                    } else {
-                        "Gagal memuat ${entry.name}: $errorMessage"
+                    status = when {
+                        rollbackOk -> "Gagal memuat ${entry.name} ($errorMessage) · model sebelumnya dipulihkan"
+                        fallbackCloud -> "Gagal memuat ${entry.name} ($errorMessage) · beralih ke Cloud API"
+                        else -> "Gagal memuat ${entry.name}: $errorMessage"
                     },
                     statusIsError = true,
                     models = storage.listModels(),
