@@ -32,6 +32,9 @@ data class CloudApiConfig(
         require(normalized.length <= 500) { "Endpoint terlalu panjang." }
     }
 
+    override fun toString(): String =
+        "CloudApiConfig(provider=$provider, baseUrl=$baseUrl, model=$model, apiKey=[REDACTED])"
+
     fun chatCompletionsUrl(): String {
         validate()
         val base = baseUrl.trim().trimEnd('/')

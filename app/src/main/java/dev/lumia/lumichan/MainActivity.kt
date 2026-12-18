@@ -39,6 +39,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -108,6 +110,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var settingsOpen by remember { mutableStateOf(false) }
     var modelsOpen by remember { mutableStateOf(false) }
     var memoriesOpen by remember { mutableStateOf(false) }
+    var cloudApiOpen by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importModel(uri)
@@ -159,6 +162,10 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                             tint = Accent,
                         )
                     }
+                    TextButton(
+                        onClick = { cloudApiOpen = true },
+                        enabled = canInteract,
+                    ) { Text("API") }
                     TextButton(
                         onClick = { settingsOpen = true },
                         enabled = canInteract,
@@ -343,6 +350,17 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             onSave = { prompt -> viewModel.saveSystemPrompt(prompt) },
             onExportLog = { logExporter.launch("lumi-debug.log") },
             onDismiss = { settingsOpen = false },
+        )
+    }
+
+    if (cloudApiOpen) {
+        CloudApiDialog(
+            state = state,
+            onSave = viewModel::saveCloudApiConfig,
+            onUseCloud = viewModel::selectCloudApi,
+            onUseLocal = viewModel::selectLocalModel,
+            onDelete = viewModel::deleteCloudApiConfig,
+            onDismiss = { cloudApiOpen = false },
         )
     }
 }
@@ -540,6 +558,120 @@ private fun SettingsDialog(
             ) { Text("Simpan") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
+    )
+}
+
+@Composable
+private fun CloudApiDialog(
+    state: ChatUiState,
+    onSave: (CloudApiConfig) -> Unit,
+    onUseCloud: () -> Unit,
+    onUseLocal: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var provider by remember(state.cloudProvider) { mutableStateOf(state.cloudProvider) }
+    var model by remember(state.cloudModel, provider) {
+        mutableStateOf(if (provider == state.cloudProvider) state.cloudModel else provider.defaultModel)
+    }
+    var baseUrl by remember(state.cloudBaseUrl, provider) {
+        mutableStateOf(if (provider == state.cloudProvider) state.cloudBaseUrl else provider.defaultBaseUrl)
+    }
+    var apiKey by remember { mutableStateOf("") }
+    var expanded by remember { mutableStateOf(false) }
+    val blocked = state.isBusy || state.isGenerating
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("AI Provider & API Key") },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Pilih provider cloud. API key disimpan terenkripsi di perangkat.", color = Muted, fontSize = 12.sp)
+                Box {
+                    OutlinedButton(onClick = { expanded = true }, enabled = !blocked) {
+                        Text(provider.displayName)
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        CloudApiProvider.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option.displayName) },
+                                onClick = {
+                                    provider = option
+                                    model = option.defaultModel
+                                    baseUrl = option.defaultBaseUrl
+                                    expanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = model,
+                    onValueChange = { model = it },
+                    label = { Text("Model ID") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    enabled = !blocked,
+                )
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text("Base URL (HTTPS)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 1,
+                    maxLines = 2,
+                    enabled = !blocked,
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text(if (state.cloudConfigured) "API key baru (masukkan untuk menyimpan)" else "API key") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    enabled = !blocked,
+                )
+                if (state.cloudConfigured) {
+                    Text(
+                        "Tersimpan: ${state.cloudProvider.displayName} · ${state.cloudModel}" +
+                            if (state.useCloudApi) " · sedang digunakan" else " · tidak aktif",
+                        color = Muted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Text(
+                    "Gemini menggunakan endpoint OpenAI-compatible Google. Custom API harus mendukung /chat/completions dan streaming SSE.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onUseLocal, enabled = !blocked) { Text("Pakai Local") }
+                    if (state.cloudConfigured) {
+                        OutlinedButton(onClick = onUseCloud, enabled = !blocked) { Text("Pakai Cloud") }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !blocked && apiKey.isNotBlank() && model.isNotBlank() && baseUrl.startsWith("https://"),
+                onClick = {
+                    onSave(CloudApiConfig(provider, baseUrl.trim(), model.trim(), apiKey.trim()))
+                    onDismiss()
+                },
+            ) { Text("Simpan & gunakan") }
+        },
+        dismissButton = {
+            Row {
+                if (state.cloudConfigured) {
+                    TextButton(enabled = !blocked, onClick = onDelete) { Text("Hapus API") }
+                }
+                TextButton(onClick = onDismiss) { Text("Tutup") }
+            }
+        },
     )
 }
 

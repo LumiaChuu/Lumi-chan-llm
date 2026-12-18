@@ -64,7 +64,7 @@ internal const val DEFAULT_SYSTEM_PROMPT = LumiPersona.SYSTEM_PROMPT
 
 internal fun greetingMessage(): ChatMessage = ChatMessage(
     id = UUID.randomUUID().toString(),
-    text = "Hai! Aku Lumi-chan. Impor model GGUF untuk memulai chat AI sepenuhnya di perangkat ini.",
+    text = "Hai! Aku Lumi-chan. Kamu bisa memakai model lokal GGUF atau menghubungkan Cloud API melalui menu API.",
     fromUser = false,
 )
 
@@ -450,9 +450,11 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
                 if (loadError == null) {
                     persistActiveModel(imported.absolutePath)
+                    appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
                     _uiState.update {
                         it.copy(
                             isBusy = false,
+                            useCloudApi = false,
                             isModelReady = true,
                             activeModelPath = imported.absolutePath,
                             modelName = imported.name,
@@ -538,9 +540,11 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
             if (error == null) {
                 persistActiveModel(entry.path)
+                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
                 _uiState.update {
                     it.copy(
                         isBusy = false,
+                        useCloudApi = false,
                         isModelReady = true,
                         activeModelPath = entry.path,
                         modelName = entry.name,

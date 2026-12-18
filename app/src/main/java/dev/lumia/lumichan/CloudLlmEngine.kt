@@ -1,6 +1,7 @@
 package dev.lumia.lumichan
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -13,6 +14,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /** OpenAI-compatible streaming client for OpenAI, OpenRouter, Gemini and custom endpoints. */
+@OptIn(ExperimentalCoroutinesApi::class)
 internal class CloudLlmEngine(
     private val config: CloudApiConfig,
     initialSystemPrompt: String,
@@ -58,11 +60,8 @@ internal class CloudLlmEngine(
 
                 val status = connection.responseCode
                 if (status !in 200..299) {
-                    val errorBody = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                    val safeMessage = runCatching {
-                        JSONObject(errorBody).optJSONObject("error")?.optString("message")
-                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "HTTP $status"
-                    throw IllegalStateException("Cloud API gagal ($safeMessage). Periksa provider, model, dan API key.")
+                    // Do not surface provider response bodies: they may echo request metadata.
+                    throw IllegalStateException("Cloud API gagal (HTTP $status). Periksa provider, model, dan API key.")
                 }
 
                 BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { reader ->
