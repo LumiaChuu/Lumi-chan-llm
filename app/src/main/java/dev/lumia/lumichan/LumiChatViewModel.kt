@@ -49,6 +49,11 @@ data class ChatUiState(
     val messages: List<ChatMessage> = listOf(greetingMessage()),
     val models: List<ModelEntry> = emptyList(),
     val memories: List<LumiMemory> = emptyList(),
+    val cloudConfigured: Boolean = false,
+    val useCloudApi: Boolean = false,
+    val cloudProvider: CloudApiProvider = CloudApiProvider.OPENAI,
+    val cloudModel: String = CloudApiProvider.OPENAI.defaultModel,
+    val cloudBaseUrl: String = CloudApiProvider.OPENAI.defaultBaseUrl,
 )
 
 internal const val MAX_GENERATION_TOKENS = 512
@@ -80,6 +85,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private val storage = ModelStorage(appContext)
     private val memoryStore = LumiMemoryStore(appContext)
     private val chatHistoryStore = LumiChatHistoryStore(appContext)
+    private val cloudApiKeyStore = CloudApiKeyStore(appContext)
+    private var cloudConfig: CloudApiConfig? = null
+    private var cloudEngine: CloudLlmEngine? = null
     private var savedMemories: List<LumiMemory> = emptyList()
     private val runtime: LocalLlmEngine? = runCatching { LlamaCppEngine(appContext) }.getOrNull()
 
@@ -119,8 +127,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     fun sendMessage(text: String) {
         val prompt = text.trim()
         val snapshot = _uiState.value
-        val engine = runtime ?: return
-        if (prompt.isEmpty() || !snapshot.isModelReady || snapshot.isGenerating || snapshot.isBusy) return
+        val engine: LocalLlmEngine? = if (snapshot.useCloudApi) cloudEngine else runtime
+        if (prompt.isEmpty() || engine == null || !snapshot.isModelReady || snapshot.isGenerating || snapshot.isBusy) return
 
         val previousMessages = snapshot.messages
         val userMessage = ChatMessage(id = UUID.randomUUID().toString(), text = prompt, fromUser = true)
@@ -180,7 +188,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                runtimeLoaded = false
+                if (!snapshot.useCloudApi) runtimeLoaded = false
                 val message = e.message ?: e.javaClass.simpleName
                 LumiDiagnostics.record(appContext, "Inference failed", error = e)
                 _uiState.update { state ->
@@ -190,9 +198,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     }
                     state.copy(
                         messages = updated,
-                        status = "Inference error · muat ulang model",
+                        status = if (snapshot.useCloudApi) "Cloud API error · periksa konfigurasi atau koneksi" else "Inference error · muat ulang model",
                         statusIsError = true,
-                        isModelReady = false,
+                        isModelReady = snapshot.useCloudApi,
                     )
                 }
             } finally {
@@ -283,6 +291,138 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
     fun stopGeneration() {
         generationJob?.cancel()
+    }
+
+    fun saveCloudApiConfig(config: CloudApiConfig) {
+        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        viewModelScope.launch {
+            try {
+                config.validate()
+                withContext(Dispatchers.IO) { cloudApiKeyStore.save(config) }
+                cloudConfig = config
+                cloudEngine = CloudLlmEngine(config, _uiState.value.systemPrompt)
+                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
+                _uiState.update {
+                    it.copy(
+                        cloudConfigured = true,
+                        useCloudApi = true,
+                        cloudProvider = config.provider,
+                        cloudModel = config.model,
+                        cloudBaseUrl = config.baseUrl,
+                        isModelReady = true,
+                        modelName = config.model,
+                        status = "Cloud aktif · ${config.provider.displayName}",
+                        statusIsError = false,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Cloud API configuration failed")
+                _uiState.update { it.copy(status = e.message ?: "Gagal menyimpan konfigurasi API", statusIsError = true) }
+            }
+        }
+    }
+
+    fun selectCloudApi() {
+        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        val config = cloudConfig ?: return
+        viewModelScope.launch {
+            appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
+            _uiState.update {
+                it.copy(
+                    useCloudApi = true,
+                    isModelReady = true,
+                    modelName = config.model,
+                    status = "Cloud aktif · ${config.provider.displayName}",
+                    statusIsError = false,
+                )
+            }
+        }
+    }
+
+    fun selectLocalModel() {
+        val snapshot = _uiState.value
+        if (snapshot.isBusy || snapshot.isGenerating) return
+        val path = snapshot.activeModelPath?.takeIf { storage.exists(it) }
+        if (path == null || runtime == null) {
+            viewModelScope.launch {
+                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+                _uiState.update {
+                    it.copy(
+                        useCloudApi = false,
+                        isModelReady = false,
+                        modelName = null,
+                        status = "Pilih atau impor model GGUF untuk menggunakan Local LLM",
+                        statusIsError = false,
+                    )
+                }
+            }
+            return
+        }
+        if (runtimeLoaded) {
+            viewModelScope.launch {
+                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+                _uiState.update {
+                    it.copy(
+                        useCloudApi = false,
+                        isModelReady = true,
+                        modelName = File(path).name,
+                        status = "Local LLM aktif · inference di perangkat",
+                        statusIsError = false,
+                    )
+                }
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, status = "Memuat model lokal…", statusIsError = false) }
+            val error = loadIntoRuntime(path, snapshot.systemPrompt, preserveConversation = true)
+            if (error == null) {
+                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        useCloudApi = false,
+                        isModelReady = true,
+                        modelName = File(path).name,
+                        status = "Local LLM aktif · inference di perangkat",
+                        statusIsError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        useCloudApi = cloudConfig != null,
+                        isModelReady = cloudConfig != null,
+                        status = "Model lokal gagal dimuat: ${error.message ?: error.javaClass.simpleName}",
+                        statusIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteCloudApiConfig() {
+        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { cloudApiKeyStore.clear() }
+            cloudConfig = null
+            cloudEngine = null
+            appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+            val localReady = runtimeLoaded && _uiState.value.activeModelPath != null
+            _uiState.update {
+                it.copy(
+                    cloudConfigured = false,
+                    useCloudApi = false,
+                    isModelReady = localReady,
+                    modelName = if (localReady) it.activeModelPath?.let { path -> File(path).name } else null,
+                    status = if (localReady) "API dihapus · kembali ke Local LLM" else "API dihapus · pilih model lokal",
+                    statusIsError = false,
+                )
+            }
+        }
     }
 
     fun importModel(uri: Uri) {
@@ -526,6 +666,18 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     fun startNewChat() {
         val snapshot = _uiState.value
         if (snapshot.isBusy || snapshot.isGenerating) return
+        if (snapshot.useCloudApi && cloudEngine != null) {
+            viewModelScope.launch { clearChatHistory() }
+            restoreHistoryOnNextPrompt = false
+            _uiState.update {
+                it.copy(
+                    messages = listOf(greetingMessage()),
+                    status = "Percakapan cloud baru · ${cloudConfig?.provider?.displayName}",
+                    statusIsError = false,
+                )
+            }
+            return
+        }
         val path = snapshot.activeModelPath
         if (path == null || !runtimeLoaded || runtime == null) {
             restoreHistoryOnNextPrompt = false
@@ -612,6 +764,12 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             persistPrompt(prompt)
             _uiState.update { it.copy(systemPrompt = prompt) }
 
+            if (snapshot.useCloudApi) {
+                cloudEngine?.updateSystemPrompt(prompt)
+                _uiState.update { it.copy(status = "System prompt cloud diperbarui", statusIsError = false) }
+                return@launch
+            }
+
             if (activePath == null || !runtimeLoaded || runtime == null) {
                 _uiState.update {
                     it.copy(
@@ -696,6 +854,35 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         val storedPath = prefs?.get(LumiPrefKeys.ACTIVE_MODEL_PATH)
         val savedPath = storedPath?.takeIf { storage.exists(it) }
         val models = withContext(Dispatchers.IO) { storage.listModels() }
+        cloudConfig = withContext(Dispatchers.IO) { cloudApiKeyStore.load() }
+        cloudEngine = cloudConfig?.let { CloudLlmEngine(it, savedPrompt) }
+        val useCloud = prefs?.get(LumiPrefKeys.USE_CLOUD_API) == true && cloudConfig != null
+
+        _uiState.update {
+            it.copy(
+                cloudConfigured = cloudConfig != null,
+                useCloudApi = useCloud,
+                cloudProvider = cloudConfig?.provider ?: CloudApiProvider.OPENAI,
+                cloudModel = cloudConfig?.model ?: CloudApiProvider.OPENAI.defaultModel,
+                cloudBaseUrl = cloudConfig?.baseUrl ?: CloudApiProvider.OPENAI.defaultBaseUrl,
+            )
+        }
+
+        if (useCloud) {
+            _uiState.update {
+                it.copy(
+                    isBusy = false,
+                    isModelReady = true,
+                    systemPrompt = savedPrompt,
+                    models = models,
+                    activeModelPath = savedPath,
+                    modelName = cloudConfig?.model,
+                    status = "Cloud aktif · ${cloudConfig?.provider?.displayName}",
+                    statusIsError = false,
+                )
+            }
+            return
+        }
 
         if (runtime == null) {
             _uiState.update {

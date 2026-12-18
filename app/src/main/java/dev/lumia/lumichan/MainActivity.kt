@@ -135,7 +135,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                 title = {
                     Column {
                         Text("Lumi-chan", fontWeight = FontWeight.Bold)
-                        Text("LOCAL AI · PRIVATE BY DESIGN", color = Muted, fontSize = 10.sp)
+                        Text("LOCAL + CLOUD AI · USER CONTROLLED", color = Muted, fontSize = 10.sp)
                     }
                 },
                 actions = {
