@@ -66,13 +66,14 @@ internal fun greetingMessage(): ChatMessage = ChatMessage(
 /**
  * Owns the chat session state and keeps it in sync with the native runtime.
  *
- * Consistency rule: native llama.cpp keeps conversation state in memory only and
- * the upstream binding has no API to restore it. Every successful (re)load of a
- * model therefore starts from an empty native context, so the UI conversation is
- * reset together with it instead of showing history the model cannot remember.
+ * Consistency rule: native llama.cpp keeps inference state in memory only and
+ * the upstream binding has no API to restore its KV cache. The encrypted UI
+ * transcript is restored on launch; a bounded recent portion is rehydrated into
+ * the first prompt after a fresh model load.
  *
- * The model selection and system prompt are persisted in DataStore and restored
- * on the next launch; conversation messages are intentionally session-only.
+ * The model selection, system prompt, approved memories, and active transcript
+ * are persisted locally. Explicit new-chat and model-change actions clear the
+ * active transcript to keep the UI and native inference context consistent.
  */
 class LumiChatViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
@@ -762,7 +763,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     isModelReady = false,
                     activeModelPath = null,
                     modelName = null,
-                    messages = listOf(greetingMessage()),
+                    // Keep the decrypted transcript visible even when the model
+                    // cannot be loaded; a runtime failure must not look like data loss.
                     status = "Gagal memuat model terakhir (${error.message ?: error.javaClass.simpleName}) · pilih model untuk memuat ulang",
                     statusIsError = true,
                 )
