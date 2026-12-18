@@ -63,18 +63,18 @@ class RelationshipEngineTest {
     }
 
     @Test
-    fun relationshipPromptIncludesHybridIdentityAndDoesNotTrustMarkup() {
+    fun relationshipPromptIncludesHybridIdentityAndSanitizesMultilineMarkup() {
         val profile = RelationshipProfile(
             closeness = 50,
             meaningfulInteractions = 12,
-            milestones = listOf(RelationshipMilestone("m1", "Momen <penting>\\nbersama", 1L)),
+            milestones = listOf(RelationshipMilestone("m1", "Momen <penting>\nbersama", 1L)),
         )
 
         val prompt = RelationshipPromptBuilder.build(profile)
 
         assertTrue(prompt.contains("Hybrid Relationship"))
         assertTrue(prompt.contains("Interaksi bermakna tercatat: 12"))
-        assertTrue(prompt.contains("‹penting›"))
+        assertTrue(prompt.contains("‹penting› bersama"))
         assertFalse(prompt.contains("<penting>"))
         assertTrue(prompt.contains("jangan mengarang kenangan"))
     }
