@@ -1,6 +1,8 @@
 package dev.lumia.lumichan
 
+import android.app.ActivityManager
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.datastore.preferences.core.Preferences
@@ -12,6 +14,7 @@ import dev.lumia.lumichan.data.ModelEntry
 import dev.lumia.lumichan.data.ModelStorage
 import dev.lumia.lumichan.data.lumiDataStore
 import dev.lumia.lumichan.gguf.GgufValidator
+import dev.lumia.lumichan.gguf.ModelMemoryGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
@@ -1108,20 +1111,46 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         preserveConversation: Boolean = false,
     ): Throwable? {
         val engine = runtime ?: return IllegalStateException("Native runtime tidak tersedia")
+        val modelFile = File(path)
+        if (!modelFile.isFile) {
+            return IOException("File model tidak ditemukan.")
+        }
+        modelMemoryError(modelFile.length())?.let { reason ->
+            val error = IOException(reason)
+            LumiDiagnostics.record(
+                appContext,
+                "Model load blocked by memory guard",
+                error = error,
+                modelFile = modelFile,
+            )
+            return error
+        }
         return try {
             engine.unloadModel()
             engine.loadModel(path, prompt)
             runtimeLoaded = true
             if (!preserveConversation) clearChatHistory()
-            LumiDiagnostics.record(appContext, "Model loaded", modelFile = File(path))
+            LumiDiagnostics.record(appContext, "Model loaded", modelFile = modelFile)
             null
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             runtimeLoaded = false
-            LumiDiagnostics.record(appContext, "Model load failed", error = e, modelFile = File(path))
+            LumiDiagnostics.record(appContext, "Model load failed", error = e, modelFile = modelFile)
             e
         }
+    }
+
+    private fun modelMemoryError(modelSizeBytes: Long): String? {
+        val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return null
+        val memoryInfo = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(memoryInfo)
+        return ModelMemoryGuard.rejectReason(
+            modelSizeBytes = modelSizeBytes,
+            totalRamBytes = memoryInfo.totalMem,
+            availableRamBytes = memoryInfo.availMem,
+        )
     }
 
     private suspend fun importToDisk(uri: Uri): File {
@@ -1132,6 +1161,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         val temporary = storage.tempFileFor(destination)
 
         if (declaredSize != null && declaredSize > 0L) {
+            modelMemoryError(declaredSize)?.let { throw IOException(it) }
             val usable = storage.freeSpaceBytes()
             if (declaredSize + FREE_SPACE_MARGIN_BYTES > usable) {
                 throw IOException(

@@ -14,11 +14,12 @@ Android-first local AI companion with an optional, explicitly configured cloud A
 - **Encrypted chat history:** active transcript persisted across launches and bounded recent context rehydrated into the first prompt after a model load (see `docs/LUMI_CHAT_HISTORY.md`)
 - Streamed reasoning-filter guards so explicit reasoning markers are not shown in chat
 - Privacy-conscious diagnostics log (device/memory/error metadata only, never chat text, memories, prompts, or API keys) with export through the document picker
-- llama.cpp Android binding pinned as a Git submodule
+- llama.cpp Android binding pinned via the project fork (`LumiaChuu/llama.cpp`) with a mobile memory patch (no extra CPU weight-copy buffers, 4096 context, Q8_0 KV cache, 256-token batches)
+- RAM preflight guard rejects oversized GGUF files (for example 7B Q4 on an 8 GB phone) with a clear message before the native loader can OOM/force-close
 - Legacy native-library packaging (`extractNativeLibs=true`) verified in CI so GGML CPU backends can be loaded with `dlopen()`
 - Unit tests run in CI
 
-**Validation status:** the debug APK builds and JVM unit tests pass in GitHub Actions. Physical-device behavior (model loading, switching, cancellation, sustained inference, Keystore encryption across relaunch, and real cloud API calls) requires on-device verification. Cloud API calls need user-supplied credentials and are not exercised by unit tests.
+**Validation status:** the debug APK builds and JVM unit tests pass in GitHub Actions. Native model loading for the 2.7–2.8 GB 4B Q4/Q5 test models was verified directly against the packaged arm64 libraries (`~2.9–3.1 GB` RSS with the memory patch at 4096 context and Q8_0 KV); full UI/device behavior after a new install, generation quality, switching, cancellation, sustained inference, Keystore encryption across relaunch, and real cloud API calls still require user-side verification. Cloud API calls need user-supplied credentials and are not exercised by unit tests.
 
 ## Architecture notes
 
@@ -37,8 +38,8 @@ Android-first local AI companion with an optional, explicitly configured cloud A
 | Device | POCO F5 |
 | SoC | Snapdragon 7+ Gen 2 |
 | RAM | 8 GB |
-| Model class | 1.5B–3B instruct, GGUF Q4 |
-| Initial context | Upstream default; profile memory before increasing |
+| Model class | 1.5B–3B instruct GGUF Q4 recommended; 4B Q4/Q5 works when memory allows; 7B Q4 is rejected |
+| Initial context | 4096 tokens (patched binding), 256-token batches, Q8_0 KV cache |
 | Backend | CPU-first; acceleration evaluated separately |
 
 Actual performance depends on model architecture, quantization, context/KV cache, Android memory pressure, and native build flags.
@@ -80,9 +81,9 @@ gradle :app:assembleDebug
 
 Upstream: https://github.com/ggml-org/llama.cpp
 
-Pinned commit: 08c00f2becc85024ef5cb4d705e402bf9a65b0a0
+Pinned fork: https://github.com/LumiaChuu/llama.cpp branch `lumi/android-memory-fix`, commit `d6352eb8c0d9af25d09466f74e4b3ed32af81679` (based on upstream `08c00f2becc85024ef5cb4d705e402bf9a65b0a0`).
 
-The app consumes the upstream Android library in examples/llama.android/lib. Its public Kotlin API currently exposes model loading, one system prompt immediately after loading, token streaming, benchmark, and cleanup. It does not expose public controls for context size, thread count, or sampling temperature; those UI controls are intentionally not presented as functional. The upstream context size therefore applies to local inference.
+The mobile memory patch in `examples/llama.android/lib/src/main/cpp/ai_chat.cpp` disables the extra KleidiAI/REPACK weight-copy buffers (which added gigabytes of anonymous RAM and caused force-closes during model load on 8 GB phones), caps context at 4096 tokens, uses 256-token batches, and enables a Q8_0 KV cache. The upstream Kotlin API still exposes only model loading, one system prompt immediately after loading, token streaming, benchmark, and cleanup; context/thread/temperature controls are intentionally not presented as working. `ModelMemoryGuard` additionally rejects models larger than 45% of device RAM (and loads when available RAM is below 900 MB) before calling native code.
 
 ## Privacy
 
