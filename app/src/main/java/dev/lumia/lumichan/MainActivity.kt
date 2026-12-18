@@ -384,7 +384,8 @@ private fun ModelsDialog(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     state.models.forEach { model ->
-                        val isActive = model.path == state.activeModelPath && state.isModelReady
+                        val isActive = !state.useCloudApi &&
+                            model.path == state.activeModelPath && state.isModelReady
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth(),

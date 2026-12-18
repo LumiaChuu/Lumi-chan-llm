@@ -539,7 +539,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     fun switchModel(entry: ModelEntry) {
         val snapshot = _uiState.value
         if (snapshot.isBusy || snapshot.isGenerating || runtime == null) return
-        if (snapshot.activeModelPath == entry.path && snapshot.isModelReady) return
+        if (!snapshot.useCloudApi && snapshot.activeModelPath == entry.path && snapshot.isModelReady) return
 
         viewModelScope.launch {
             _uiState.update {
@@ -598,7 +598,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         if (snapshot.isBusy || snapshot.isGenerating) return
 
         viewModelScope.launch {
-            val wasActive = snapshot.activeModelPath == entry.path
+            val wasStoredActive = snapshot.activeModelPath == entry.path
+            val wasActive = !snapshot.useCloudApi && wasStoredActive
             _uiState.update {
                 it.copy(isBusy = true, status = "Menghapus ${entry.name}…", statusIsError = false)
             }
@@ -619,14 +620,14 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 if (wasActive) clearChatHistory()
                 val deleted = withContext(Dispatchers.IO) { storage.delete(entry.path) }
                 if (!deleted) throw IOException("File model tidak dapat dihapus.")
-                if (wasActive) persistActiveModel(null)
+                if (wasStoredActive) persistActiveModel(null)
                 val models = withContext(Dispatchers.IO) { storage.listModels() }
                 _uiState.update {
                     it.copy(
                         isBusy = false,
                         models = models,
                         isModelReady = if (wasActive) false else it.isModelReady,
-                        activeModelPath = if (wasActive) null else it.activeModelPath,
+                        activeModelPath = if (wasStoredActive) null else it.activeModelPath,
                         modelName = if (wasActive) null else it.modelName,
                         messages = if (wasActive) listOf(greetingMessage()) else it.messages,
                         status = if (wasActive) "Model aktif dihapus · belum ada model" else "Model dihapus: ${entry.name}",
