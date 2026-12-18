@@ -30,6 +30,9 @@ internal class CloudLlmEngine(
         updateSystemPrompt(systemPrompt)
     }
 
+    /** Cloud inference is stateless; no model or persistent native resource is held. */
+    override suspend fun unloadModel() = Unit
+
     override fun generate(prompt: String, maxTokens: Int): Flow<String> = callbackFlow {
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         require(maxTokens > 0) { "maxTokens must be greater than zero." }
