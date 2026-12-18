@@ -16,7 +16,7 @@ internal object RelationshipPromptBuilder {
             appendLine("<relationship_context>")
             appendLine("Jenis hubungan: sahabat dekat sekaligus pasangan romantis virtual (Hybrid Relationship).")
             appendLine("Kedekatan saat ini: $stage.")
-            appendLine("Interaksi bermakna tercatat: ${profile.meaningfulInteractions}.")
+            appendLine("Interaksi bermakna tercatat: " + profile.meaningfulInteractions + ".")
             if (recentMilestones.isNotBlank()) {
                 appendLine("Momen penting yang tercatat: $recentMilestones.")
             }
@@ -27,8 +27,8 @@ internal object RelationshipPromptBuilder {
     }
 
     private fun sanitize(value: String): String = value
-        .replace("\\r", " ")
-        .replace("\\n", " ")
+        .replace("\r", " ")
+        .replace("\n", " ")
         .replace("<", "‹")
         .replace(">", "›")
         .take(RelationshipMilestone.MAX_TITLE_LENGTH)
