@@ -25,6 +25,23 @@ android {
         compose = true
     }
 
+    signingConfigs {
+        getByName("debug") {
+            // Public debug-only key committed on purpose so every CI build uses
+            // the same certificate and APK updates install without uninstalling.
+            storeFile = rootProject.file("keystore/lumi-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     // GGML_BACKEND_DL loads CPU backend variants with dlopen() from
     // ApplicationInfo.nativeLibraryDir, so JNI libraries must stay extracted
     // on disk. The manifest also explicitly sets android:extractNativeLibs.

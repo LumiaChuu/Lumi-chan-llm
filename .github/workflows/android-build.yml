@@ -29,16 +29,11 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Restore stable debug signing key
-        env:
-          LUMI_DEBUG_KEYSTORE_B64: ${{ secrets.LUMI_DEBUG_KEYSTORE_B64 }}
+      - name: Verify debug signing key
         run: |
           set -euo pipefail
-          if [ -n "${LUMI_DEBUG_KEYSTORE_B64:-}" ]; then
-            mkdir -p "$HOME/.android"
-            printf '%s' "$LUMI_DEBUG_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
-            chmod 600 "$HOME/.android/debug.keystore"
-          fi
+          keytool -list -keystore keystore/lumi-debug.keystore -storepass android \
+            | grep -q 'CA:5E:36:6E:C9:5C:A5:1E:B1:64:97:FC:DF:22:48:FE:E6:C7:13:0E:E8:5C:EB:89:72:80:41:FA:97:DE:9B:AB'
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
