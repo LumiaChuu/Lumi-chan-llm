@@ -61,7 +61,7 @@ internal object LumiContextBuilder {
                 val prefix = "- $category "
                 val available = MAX_MEMORY_CHARS - length - separator - prefix.length
                 if (available <= 0) return@forEachIndexed
-                if (separator > 0) append("\\n")
+                if (separator > 0) append("\n")
                 append(prefix)
                 append(content.take(available))
             }
