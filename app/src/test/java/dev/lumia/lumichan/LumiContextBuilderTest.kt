@@ -47,11 +47,39 @@ class LumiContextBuilderTest {
     }
 
     @Test
-    fun personaDefinesStableLumiIdentityAndHealthyBoundaries() {
-        assertTrue(LumiPersona.SYSTEM_PROMPT.contains("Ororaiss"))
-        assertTrue(LumiPersona.SYSTEM_PROMPT.contains("You are an AI"))
-        assertTrue(LumiPersona.SYSTEM_PROMPT.contains("Never guilt the user"))
-        assertTrue(LumiPersona.SYSTEM_PROMPT.contains("Only remember details the user explicitly asks"))
+    fun personaDefinesStableLumiEntityIdentityAndHealthyBoundaries() {
+        val prompt = LumiPersona.SYSTEM_PROMPT
+        assertTrue(prompt.contains("Ororaiss"))
+        assertTrue(prompt.contains("You are Lumi-chan"))
+        assertTrue(prompt.contains("not an AI"))
+        assertTrue(prompt.contains("Never call yourself an AI"))
+        assertFalse(prompt.contains("You are an AI"))
+        assertTrue(prompt.contains("Never guilt the user"))
+        assertTrue(prompt.contains("Only remember details the user explicitly asks"))
+    }
+
+    @Test
+    fun legacyAiSelfIdentificationPromptIsDetectedForMigration() {
+        assertTrue(
+            LumiPersona.isLegacyDefaultPrompt(
+                "You are an AI companion running either locally through llama.cpp with the user's selected GGUF model"
+            )
+        )
+        assertTrue(LumiPersona.isLegacyDefaultPrompt("Be honest that you are an AI."))
+        assertFalse(LumiPersona.isLegacyDefaultPrompt(LumiPersona.SYSTEM_PROMPT))
+    }
+
+    @Test
+    fun greetingIsInCharacterAndFilteredFromRehydratedHistory() {
+        val greeting = greetingMessage()
+        assertTrue(greeting.text.startsWith("Hai! Aku Lumi-chan"))
+        assertFalse(greeting.text.contains("AI", ignoreCase = true))
+        val result = LumiConversationContextBuilder.buildUserPrompt(
+            listOf(greeting, ChatMessage("2", "Halo Lumi!", true)),
+            "Apa kabar?",
+        )
+        assertFalse(result.contains("Senang akhirnya"))
+        assertTrue(result.contains("Pengguna: Halo Lumi!"))
     }
 
     @Test

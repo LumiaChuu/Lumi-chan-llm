@@ -5,10 +5,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -19,7 +23,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -37,6 +43,7 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -45,16 +52,17 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -64,26 +72,72 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lumia.lumichan.data.ModelEntry
 import java.util.Locale
 
-private val Background = Color(0xFF10121B)
-private val Panel = Color(0xFF1B1E2B)
-private val Accent = Color(0xFFAA91FF)
-private val Muted = Color(0xFF9CA3B8)
-private val Track = Color(0xFF2D3142)
-private val Ready = Color(0xFF63D69A)
-private val Warning = Color(0xFFFFC857)
-private val Danger = Color(0xFFFF6B6B)
+// Kawaii pastel palette — soft sakura pink, lavender, and cream.
+private val BackgroundTop = Color(0xFFFFF0F8)
+private val BackgroundMiddle = Color(0xFFFFF7FC)
+private val BackgroundBottom = Color(0xFFF1EAFF)
+private val Panel = Color(0xFFFFFFFF)
+private val PanelSoft = Color(0xFFFFF7FB)
+private val Accent = Color(0xFFE84C93)
+private val AccentDeep = Color(0xFFC92F78)
+private val Pink = Color(0xFFFF8FBF)
+private val Lavender = Color(0xFFB79CFF)
+private val TextDark = Color(0xFF4A2C4A)
+private val Muted = Color(0xFF9B7E9B)
+private val Track = Color(0xFFFFD9EA)
+private val LumiBorder = Color(0xFFFFD0E6)
+private val Ready = Color(0xFF4FCB9B)
+private val Warning = Color(0xFFFFB84D)
+private val Danger = Color(0xFFFF6B8B)
+
+private val LumiShapes = Shapes(
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(28.dp),
+)
+
+private val LumiColorScheme = lightColorScheme(
+    primary = Accent,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFE1EE),
+    onPrimaryContainer = TextDark,
+    secondary = Lavender,
+    onSecondary = TextDark,
+    secondaryContainer = Color(0xFFEDE5FF),
+    onSecondaryContainer = TextDark,
+    background = BackgroundTop,
+    onBackground = TextDark,
+    surface = Panel,
+    onSurface = TextDark,
+    surfaceVariant = PanelSoft,
+    onSurfaceVariant = Muted,
+    outline = Color(0xFFFFC2DE),
+    error = Danger,
+    onError = Color.White,
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
         setContent { LumiTheme { LumiChatScreen() } }
     }
 }
@@ -91,15 +145,47 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun LumiTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Accent,
-            background = Background,
-            surface = Panel,
-            onBackground = Color.White,
-            onSurface = Color.White,
-        ),
+        colorScheme = LumiColorScheme,
+        shapes = LumiShapes,
         content = content,
     )
+}
+
+@Composable
+private fun LumiAvatar(size: Dp, modifier: Modifier = Modifier) {
+    Image(
+        painter = painterResource(R.drawable.lumi_avatar),
+        contentDescription = "Avatar Lumi-chan",
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .border(2.dp, Color.White, CircleShape),
+    )
+}
+
+@Composable
+private fun KawaiiChip(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(50),
+        color = Color.White.copy(alpha = if (enabled) 0.88f else 0.45f),
+        contentColor = AccentDeep,
+        shadowElevation = 1.dp,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -132,70 +218,131 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     }
 
     Scaffold(
-        containerColor = Background,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(BackgroundTop, BackgroundMiddle, BackgroundBottom)
+                )
+            ),
+        containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Lumi-chan ✦", fontWeight = FontWeight.Bold)
-                        Text("IDOL AI · LOCAL + CLOUD · PRIBADI", color = Muted, fontSize = 10.sp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        brush = Brush.horizontalGradient(
+                            listOf(Color(0xFFFFD9EC), Color(0xFFE9DCFF))
+                        ),
+                        shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp),
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LumiAvatar(size = 46.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Lumi-chan ♡",
+                            color = TextDark,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 19.sp,
+                        )
+                        Text(
+                            text = "Entitas Lumi · Local + Cloud",
+                            color = Color(0xFF8D6E9E),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                },
-                actions = {
                     IconButton(
                         onClick = { viewModel.startNewChat() },
                         enabled = canInteract && state.isModelReady,
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "Chat baru")
-                    }
-                    TextButton(
-                        onClick = { modelsOpen = true },
-                        enabled = !state.isGenerating,
-                    ) { Text("Model") }
-                    IconButton(
-                        onClick = { memoriesOpen = true },
-                        enabled = !state.isGenerating,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(Color.White.copy(alpha = 0.78f), CircleShape),
                     ) {
                         Icon(
-                            Icons.Default.Bookmark,
-                            contentDescription = "Memori (${state.memories.size})",
-                            tint = Accent,
+                            Icons.Default.Add,
+                            contentDescription = "Chat baru",
+                            tint = AccentDeep,
                         )
                     }
-                    TextButton(
-                        onClick = { cloudApiOpen = true },
-                        enabled = canInteract,
-                    ) { Text("API") }
-                    TextButton(
-                        onClick = { settingsOpen = true },
-                        enabled = canInteract,
-                    ) { Text("Pengaturan") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Background),
-            )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KawaiiChip("Model", enabled = !state.isGenerating, onClick = { modelsOpen = true })
+                    KawaiiChip(
+                        "Memori ${state.memories.size}",
+                        enabled = !state.isGenerating,
+                        onClick = { memoriesOpen = true },
+                    )
+                    KawaiiChip("API", enabled = canInteract, onClick = { cloudApiOpen = true })
+                    KawaiiChip("Pengaturan", enabled = canInteract, onClick = { settingsOpen = true })
+                }
+            }
         },
         bottomBar = {
-            Surface(color = Panel) {
+            Surface(
+                color = Color.White.copy(alpha = 0.96f),
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                shadowElevation = 10.dp,
+                border = BorderStroke(1.dp, LumiBorder),
+            ) {
                 Row(
-                    Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     IconButton(
                         onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) },
                         enabled = canInteract && state.engineAvailable,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .background(Color(0xFFFFE4F1), CircleShape),
                     ) {
-                        Icon(Icons.Default.AttachFile, contentDescription = "Impor GGUF", tint = Accent)
+                        Icon(
+                            Icons.Default.AttachFile,
+                            contentDescription = "Impor GGUF",
+                            tint = AccentDeep,
+                        )
                     }
                     OutlinedTextField(
                         value = input,
                         onValueChange = { input = it },
                         modifier = Modifier.weight(1f),
                         placeholder = {
-                            Text(if (state.isModelReady) "Cerita atau ngobrol bareng Lumi…" else "Impor model dulu, yuk…")
+                            Text(
+                                if (state.isModelReady) "Cerita atau ngobrol bareng Lumi…" else "Impor model dulu, yuk…",
+                                fontSize = 13.sp,
+                            )
                         },
                         enabled = canType,
                         maxLines = 4,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Pink,
+                            unfocusedBorderColor = LumiBorder,
+                            disabledBorderColor = LumiBorder.copy(alpha = 0.6f),
+                            focusedContainerColor = PanelSoft,
+                            unfocusedContainerColor = PanelSoft,
+                            disabledContainerColor = PanelSoft,
+                            cursorColor = AccentDeep,
+                            focusedTextColor = TextDark,
+                            unfocusedTextColor = TextDark,
+                            disabledTextColor = Muted,
+                        ),
                     )
                     FilledIconButton(
                         enabled = if (state.isGenerating) true else input.isNotBlank() && state.isModelReady && !state.isBusy,
@@ -207,6 +354,13 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                                 input = ""
                             }
                         },
+                        modifier = Modifier.size(46.dp),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = Accent,
+                            contentColor = Color.White,
+                            disabledContainerColor = Track,
+                            disabledContentColor = Color.White,
+                        ),
                     ) {
                         Icon(
                             if (state.isGenerating) Icons.Default.Stop else Icons.Default.Send,
@@ -218,54 +372,98 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         },
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Card(
                 Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = Panel),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(24.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
+                border = BorderStroke(1.dp, LumiBorder),
             ) {
                 Column(
                     Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Spacer(
-                            Modifier.size(8.dp).background(
-                                when {
-                                    state.statusIsError -> Danger
-                                    state.isModelReady -> Ready
-                                    else -> Warning
-                                },
-                                CircleShape,
-                            )
+                            Modifier
+                                .size(9.dp)
+                                .background(
+                                    when {
+                                        state.statusIsError -> Danger
+                                        state.isModelReady -> Ready
+                                        else -> Warning
+                                    },
+                                    CircleShape,
+                                )
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(state.status, color = Muted, fontSize = 12.sp)
+                        Text(
+                            state.status,
+                            color = Muted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("♡", color = Pink, fontSize = 14.sp)
                     }
-                    Text(
-                        state.modelName ?: "Belum ada model diimpor",
-                        fontWeight = FontWeight.SemiBold,
-                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LumiAvatar(size = 36.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "Lumi-chan",
+                                color = AccentDeep,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = state.modelName ?: "Belum ada model diimpor",
+                                color = TextDark,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
 
                     val progress = state.importProgress
                     if (progress != null) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Box(
-                                Modifier.fillMaxWidth().height(6.dp)
-                                    .background(Track, RoundedCornerShape(3.dp))
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .background(Track, RoundedCornerShape(50))
                             ) {
                                 Box(
-                                    Modifier.fillMaxWidth(progress.coerceIn(0f, 1f))
+                                    Modifier
+                                        .fillMaxWidth(progress.coerceIn(0f, 1f))
                                         .fillMaxHeight()
-                                        .background(Accent, RoundedCornerShape(3.dp))
+                                        .background(
+                                            Brush.horizontalGradient(listOf(Pink, Lavender)),
+                                            RoundedCornerShape(50),
+                                        )
                                 )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("${(progress * 100).toInt()}%", color = Muted, fontSize = 11.sp)
                                 Spacer(Modifier.weight(1f))
-                                TextButton(onClick = { viewModel.cancelImport() }) { Text("Batal") }
+                                TextButton(onClick = { viewModel.cancelImport() }) {
+                                    Text("Batal", color = AccentDeep)
+                                }
                             }
                         }
                     }
@@ -278,47 +476,136 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                             onClick = { picker.launch(arrayOf("application/octet-stream", "*/*")) },
                             modifier = Modifier.weight(1f),
                             enabled = canInteract && state.engineAvailable,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Accent,
+                                contentColor = Color.White,
+                                disabledContainerColor = Track,
+                                disabledContentColor = Muted,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         ) {
-                            Icon(Icons.Default.AttachFile, contentDescription = null)
+                            Icon(
+                                Icons.Default.AttachFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
                             Spacer(Modifier.width(6.dp))
-                            Text(if (state.isModelReady) "Ganti model GGUF" else "Impor model GGUF")
+                            Text(
+                                if (state.isModelReady) "Ganti model GGUF" else "Impor model GGUF",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                         if (!state.isModelReady && state.activeModelPath != null) {
                             OutlinedButton(
                                 onClick = { viewModel.reloadActiveModel() },
                                 enabled = canInteract && state.engineAvailable,
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(1.dp, LumiBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentDeep),
                             ) {
-                                Icon(Icons.Default.Refresh, contentDescription = null)
+                                Icon(
+                                    Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
                                 Spacer(Modifier.width(4.dp))
-                                Text("Muat ulang")
+                                Text("Muat ulang", fontSize = 13.sp)
                             }
                         }
                     }
                 }
             }
 
-            Text("Obrolan", color = Muted, fontSize = 12.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Obrolan", color = AccentDeep, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(6.dp))
+                Text("✧", color = Lavender, fontSize = 12.sp)
+                Spacer(Modifier.weight(1f))
+                if (state.isGenerating) {
+                    Text("Lumi sedang mengetik…", color = Muted, fontSize = 11.sp)
+                }
+            }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 12.dp),
             ) {
                 items(state.messages, key = { it.id }) { message ->
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start,
-                    ) {
-                        Surface(
-                            color = if (message.fromUser) Color(0xFF3C315A) else Panel,
-                            shape = RoundedCornerShape(16.dp),
+                    val isLumi = !message.fromUser
+                    val displayText = (if (isLumi) LumiResponseFilter.sanitizeComplete(message.text) else message.text)
+                        .ifEmpty { if (state.isGenerating) "…" else "" }
+                    if (isLumi) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Start,
+                            verticalAlignment = Alignment.Bottom,
                         ) {
-                            Text(
-                                (if (message.fromUser) message.text else LumiResponseFilter.sanitizeComplete(message.text))
-                    .ifEmpty { if (state.isGenerating) "…" else "" },
-                                Modifier.padding(12.dp),
-                                color = Color.White,
-                                fontSize = 14.sp,
-                            )
+                            LumiAvatar(size = 34.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f, fill = false)) {
+                                Text(
+                                    text = "Lumi-chan",
+                                    color = AccentDeep,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 5.dp, bottom = 3.dp),
+                                )
+                                Surface(
+                                    color = Panel,
+                                    shape = RoundedCornerShape(
+                                        topStart = 6.dp,
+                                        topEnd = 20.dp,
+                                        bottomEnd = 20.dp,
+                                        bottomStart = 20.dp,
+                                    ),
+                                    shadowElevation = 2.dp,
+                                    border = BorderStroke(1.dp, LumiBorder),
+                                ) {
+                                    Text(
+                                        text = displayText,
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                                        color = TextDark,
+                                        fontSize = 14.sp,
+                                        lineHeight = 20.sp,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = 310.dp)
+                                    .background(
+                                        brush = Brush.horizontalGradient(
+                                            listOf(Color(0xFFFF8FBF), Color(0xFFB79CFF))
+                                        ),
+                                        shape = RoundedCornerShape(
+                                            topStart = 20.dp,
+                                            topEnd = 6.dp,
+                                            bottomEnd = 20.dp,
+                                            bottomStart = 20.dp,
+                                        ),
+                                    )
+                                    .padding(horizontal = 13.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = displayText,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                )
+                            }
                         }
                     }
                 }
@@ -374,7 +661,11 @@ private fun ModelsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Model tersimpan") },
+        containerColor = Panel,
+        titleContentColor = TextDark,
+        textContentColor = TextDark,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Model tersimpan ♡", fontWeight = FontWeight.Bold) },
         text = {
             if (state.models.isEmpty()) {
                 Text("Belum ada model GGUF yang diimpor.", color = Muted)
@@ -396,6 +687,7 @@ private fun ModelsDialog(
                                     fontWeight = if (model.path == state.activeModelPath) FontWeight.SemiBold else FontWeight.Normal,
                                     fontSize = 14.sp,
                                     maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     buildString {
@@ -411,7 +703,7 @@ private fun ModelsDialog(
                                 TextButton(
                                     enabled = !state.isBusy && !state.isGenerating,
                                     onClick = { onSwitch(model) },
-                                ) { Text("Pakai") }
+                                ) { Text("Pakai", color = AccentDeep) }
                             }
                             IconButton(
                                 enabled = !state.isBusy && !state.isGenerating,
@@ -428,7 +720,7 @@ private fun ModelsDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup", color = AccentDeep) } },
     )
 }
 
@@ -442,7 +734,11 @@ private fun MemoriesDialog(
     var confirmClearAll by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Memori Lumi") },
+        containerColor = Panel,
+        titleContentColor = TextDark,
+        textContentColor = TextDark,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Memori Lumi ♡", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -459,16 +755,17 @@ private fun MemoriesDialog(
                     ) {
                         items(memories, key = { it.id }) { memory ->
                             Card(
-                                colors = CardDefaults.cardColors(containerColor = Panel),
-                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = PanelSoft),
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(1.dp, LumiBorder),
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(memory.category, color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                        Text(memory.content, color = Color.White, fontSize = 13.sp)
+                                        Text(memory.category, color = AccentDeep, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Text(memory.content, color = TextDark, fontSize = 13.sp)
                                     }
                                     IconButton(onClick = { onDelete(memory.id) }) {
                                         Icon(Icons.Default.Delete, contentDescription = "Hapus memori", tint = Muted)
@@ -480,10 +777,10 @@ private fun MemoriesDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Selesai") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Selesai", color = AccentDeep) } },
         dismissButton = {
             TextButton(enabled = memories.isNotEmpty(), onClick = { confirmClearAll = true }) {
-                Text("Hapus semua")
+                Text("Hapus semua", color = Danger)
             }
         },
     )
@@ -491,7 +788,11 @@ private fun MemoriesDialog(
     if (confirmClearAll) {
         AlertDialog(
             onDismissRequest = { confirmClearAll = false },
-            title = { Text("Hapus semua memori?") },
+            containerColor = Panel,
+            titleContentColor = TextDark,
+            textContentColor = TextDark,
+            shape = RoundedCornerShape(28.dp),
+            title = { Text("Hapus semua memori?", fontWeight = FontWeight.Bold) },
             text = { Text("Semua catatan personal Lumi akan dihapus permanen dari penyimpanan lokal.") },
             confirmButton = {
                 TextButton(
@@ -499,10 +800,10 @@ private fun MemoriesDialog(
                         onClearAll()
                         confirmClearAll = false
                     },
-                ) { Text("Hapus permanen") }
+                ) { Text("Hapus permanen", color = Danger) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClearAll = false }) { Text("Batal") }
+                TextButton(onClick = { confirmClearAll = false }) { Text("Batal", color = AccentDeep) }
             },
         )
     }
@@ -519,10 +820,14 @@ private fun SettingsDialog(
     val blocked = state.isBusy || state.isGenerating
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Kepribadian") },
+        containerColor = Panel,
+        titleContentColor = TextDark,
+        textContentColor = TextDark,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Kepribadian Lumi ♡", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("System prompt kustom", fontSize = 13.sp)
+                Text("System prompt kustom", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it },
@@ -530,12 +835,18 @@ private fun SettingsDialog(
                     maxLines = 8,
                     modifier = Modifier.fillMaxWidth(),
                     enabled = !blocked,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Pink,
+                        unfocusedBorderColor = LumiBorder,
+                        cursorColor = AccentDeep,
+                    ),
                 )
                 Text(
                     if (state.useCloudApi) {
                         "Prompt cloud diperbarui tanpa memuat ulang model. Riwayat percakapan tetap digunakan."
                     } else {
-                        "Menyimpan prompt akan memuat ulang model dan memulai percakapan baru karena konteks native ikut direset. Temperature dan context size masih memakai default upstream."
+                        "Menyimpan prompt akan memuat ulang model dan memulai percakapan baru karena konteks native ikut direset. Konteks 4096 token, batch 256, dan KV cache Q8_0 diatur oleh runtime Lumi."
                     },
                     color = Muted,
                     fontSize = 11.sp,
@@ -543,14 +854,14 @@ private fun SettingsDialog(
                 TextButton(
                     enabled = !blocked && draft != DEFAULT_SYSTEM_PROMPT,
                     onClick = { draft = DEFAULT_SYSTEM_PROMPT },
-                ) { Text("Kembalikan ke default") }
+                ) { Text("Kembalikan ke default", color = AccentDeep) }
                 TextButton(
                     enabled = !blocked,
                     onClick = {
                         onExportLog()
                         onDismiss()
                     },
-                ) { Text("Ekspor log diagnostik") }
+                ) { Text("Ekspor log diagnostik", color = AccentDeep) }
             }
         },
         confirmButton = {
@@ -560,9 +871,9 @@ private fun SettingsDialog(
                     onSave(draft)
                     onDismiss()
                 },
-            ) { Text("Simpan") }
+            ) { Text("Simpan", color = AccentDeep) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = Muted) } },
     )
 }
 
@@ -588,7 +899,11 @@ private fun CloudApiDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Provider AI & API Key") },
+        containerColor = Panel,
+        titleContentColor = TextDark,
+        textContentColor = TextDark,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Provider Cloud & API Key ♡", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
@@ -596,7 +911,13 @@ private fun CloudApiDialog(
             ) {
                 Text("Pilih provider cloud. API key disimpan terenkripsi di perangkat.", color = Muted, fontSize = 12.sp)
                 Box {
-                    OutlinedButton(onClick = { expanded = true }, enabled = !blocked) {
+                    OutlinedButton(
+                        onClick = { expanded = true },
+                        enabled = !blocked,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, LumiBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentDeep),
+                    ) {
                         Text(provider.displayName)
                     }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -620,6 +941,12 @@ private fun CloudApiDialog(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     enabled = !blocked,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Pink,
+                        unfocusedBorderColor = LumiBorder,
+                        cursorColor = AccentDeep,
+                    ),
                 )
                 OutlinedTextField(
                     value = baseUrl,
@@ -629,6 +956,12 @@ private fun CloudApiDialog(
                     minLines = 1,
                     maxLines = 2,
                     enabled = !blocked,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Pink,
+                        unfocusedBorderColor = LumiBorder,
+                        cursorColor = AccentDeep,
+                    ),
                 )
                 OutlinedTextField(
                     value = apiKey,
@@ -638,6 +971,12 @@ private fun CloudApiDialog(
                     singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                     enabled = !blocked,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Pink,
+                        unfocusedBorderColor = LumiBorder,
+                        cursorColor = AccentDeep,
+                    ),
                 )
                 if (state.cloudConfigured) {
                     Text(
@@ -653,9 +992,21 @@ private fun CloudApiDialog(
                     fontSize = 11.sp,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onUseLocal, enabled = !blocked) { Text("Pakai Local") }
+                    OutlinedButton(
+                        onClick = onUseLocal,
+                        enabled = !blocked,
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, LumiBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentDeep),
+                    ) { Text("Pakai Lokal") }
                     if (state.cloudConfigured) {
-                        OutlinedButton(onClick = onUseCloud, enabled = !blocked) { Text("Pakai Cloud") }
+                        OutlinedButton(
+                            onClick = onUseCloud,
+                            enabled = !blocked,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, LumiBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = AccentDeep),
+                        ) { Text("Pakai Cloud") }
                     }
                 }
             }
@@ -669,14 +1020,14 @@ private fun CloudApiDialog(
                     onSave(CloudApiConfig(provider, baseUrl.trim(), model.trim(), apiKey.trim()))
                     onDismiss()
                 },
-            ) { Text("Simpan & gunakan") }
+            ) { Text("Simpan & gunakan", color = AccentDeep) }
         },
         dismissButton = {
             Row {
                 if (state.cloudConfigured) {
-                    TextButton(enabled = !blocked, onClick = onDelete) { Text("Hapus API") }
+                    TextButton(enabled = !blocked, onClick = onDelete) { Text("Hapus API", color = Danger) }
                 }
-                TextButton(onClick = onDismiss) { Text("Tutup") }
+                TextButton(onClick = onDismiss) { Text("Tutup", color = Muted) }
             }
         },
     )

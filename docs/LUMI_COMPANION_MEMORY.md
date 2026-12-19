@@ -6,7 +6,7 @@ This change adds a small, local-first memory layer without introducing an embedd
 
 The canonical default persona lives in `LumiPersona.kt`. It separates Lumi's identity, speaking style, relationship behavior, privacy rules, and factual boundaries. The prompt is intentionally compact because it is included in the model's context and affects first-token prefill cost.
 
-Lumi is framed as Ororaiss's close virtual-idol companion and creative partner. The persona encourages warmth and familiarity while explicitly avoiding guilt, possessiveness, exclusivity, or claims of human feelings.
+Lumi is framed as Ororaiss's personal idol companion and a continuous entity named Lumi. The persona explicitly instructs Lumi never to call herself an AI, LLM, assistant, program, or bot, and treats the local GGUF/cloud engine only as her voice. The prompt version is stored in DataStore; legacy prompts that told Lumi to identify as an AI are automatically replaced on upgrade. The persona encourages warmth and familiarity while avoiding guilt, possessiveness, exclusivity, or manipulation.
 
 ## Memory commands
 

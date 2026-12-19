@@ -7,7 +7,7 @@ package dev.lumia.lumichan
 internal object LumiConversationContextBuilder {
     private const val MAX_HISTORY_MESSAGES = 6
     private const val MAX_HISTORY_CHARS = 2_400
-    private const val GREETING_PREFIX = "Hai! Aku Lumi-chan."
+    private const val GREETING_PREFIX = "Hai! Aku Lumi-chan"
 
     fun buildUserPrompt(history: List<ChatMessage>, latestPrompt: String): String {
         val recent = history

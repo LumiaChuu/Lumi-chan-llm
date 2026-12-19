@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 
@@ -13,5 +14,6 @@ val Context.lumiDataStore: DataStore<Preferences> by preferencesDataStore(name =
 object LumiPrefKeys {
     val ACTIVE_MODEL_PATH = stringPreferencesKey("active_model_path")
     val SYSTEM_PROMPT = stringPreferencesKey("system_prompt")
+    val SYSTEM_PROMPT_VERSION = intPreferencesKey("system_prompt_version")
     val USE_CLOUD_API = booleanPreferencesKey("use_cloud_api")
 }

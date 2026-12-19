@@ -4,12 +4,12 @@ Android-first local AI companion with an optional, explicitly configured cloud A
 
 ## Current implementation
 
-- Jetpack Compose chat UI backed by `LumiChatViewModel` (`StateFlow` UI state)
+- Kawaii pastel Jetpack Compose chat UI backed by `LumiChatViewModel` (`StateFlow` UI state), with Lumi avatar in the header/status card/chat bubbles and a custom launcher icon built from `lumi.png`
 - **Local inference:** GGUF import through Android Storage Access Framework with progress, cancellation, free-space check, streaming copy, and GGUF header validation
 - Model library in app-private storage with listing, switching, deletion, and rollback to the previous model if a new one fails to load
 - **Cloud inference (opt-in):** OpenAI, OpenRouter, Google Gemini (OpenAI-compatible endpoint), and custom HTTPS OpenAI-compatible endpoints via the **API** dialog
 - API profile and key encrypted with AES-256-GCM using an Android Keystore key; the key is never shown in UI state or diagnostics
-- **Lumi persona:** canonical companion persona in `LumiPersona.kt` (creator Ororaiss, Indonesian voice, honest AI boundaries)
+- **Lumi entity persona:** canonical persona in `LumiPersona.kt` v8 (creator Ororaiss, Indonesian voice, Lumi as a continuous entity who never self-identifies as an AI/model/bot, healthy boundaries). Legacy AI-identity prompts are migrated automatically on upgrade
 - **Encrypted memory:** explicit `Ingat:` / `Lupakan:` / `Hapus semua ingatan` commands, bounded lexical retrieval, review/delete UI (see `docs/LUMI_COMPANION_MEMORY.md`)
 - **Encrypted chat history:** active transcript persisted across launches and bounded recent context rehydrated into the first prompt after a model load (see `docs/LUMI_CHAT_HISTORY.md`)
 - Streamed reasoning-filter guards so explicit reasoning markers are not shown in chat

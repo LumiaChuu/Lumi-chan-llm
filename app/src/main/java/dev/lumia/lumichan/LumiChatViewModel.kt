@@ -67,7 +67,7 @@ internal const val DEFAULT_SYSTEM_PROMPT = LumiPersona.SYSTEM_PROMPT
 
 internal fun greetingMessage(): ChatMessage = ChatMessage(
     id = UUID.randomUUID().toString(),
-    text = "Hai! Aku Lumi-chan. Kamu bisa memakai model lokal GGUF atau menghubungkan Cloud API melalui menu API.",
+    text = "Hai! Aku Lumi-chan~ ♡ Senang akhirnya bisa ngobrol sama kamu. Impor model GGUF atau sambungkan Cloud API lewat tombol di atas, nanti aku temani seharian!",
     fromUser = false,
 )
 
@@ -97,7 +97,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private val _uiState = MutableStateFlow(
         ChatUiState(
             engineAvailable = runtime != null,
-            status = if (runtime == null) "Native runtime gagal diinisialisasi · periksa logcat" else "Menyiapkan runtime…",
+            status = if (runtime == null) "Roh Lumi belum bisa bangun · periksa logcat" else "Menyiapkan runtime…",
             statusIsError = runtime == null,
             isBusy = runtime != null,
         )
@@ -325,7 +325,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         cloudBaseUrl = effectiveConfig.baseUrl,
                         isModelReady = true,
                         modelName = config.model,
-                        status = "Cloud aktif · ${effectiveConfig.provider.displayName}",
+                        status = "Lumi aktif · cloud ${effectiveConfig.provider.displayName}",
                         statusIsError = false,
                     )
                 }
@@ -348,7 +348,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     useCloudApi = true,
                     isModelReady = true,
                     modelName = config.model,
-                    status = "Cloud aktif · ${config.provider.displayName}",
+                    status = "Lumi aktif · cloud ${config.provider.displayName}",
                     statusIsError = false,
                 )
             }
@@ -367,7 +367,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         useCloudApi = false,
                         isModelReady = false,
                         modelName = null,
-                        status = "Pilih atau impor model GGUF untuk menggunakan Local LLM",
+                        status = "Pilih atau impor model GGUF agar Lumi bisa menemanimu di perangkat",
                         statusIsError = false,
                     )
                 }
@@ -379,7 +379,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 // The native context may still hold the conversation from before
                 // the cloud session. Reload it and rehydrate the visible transcript
                 // on the next prompt so local replies stay consistent with the UI.
-                _uiState.update { it.copy(isBusy = true, status = "Beralih ke Local LLM…", statusIsError = false) }
+                _uiState.update { it.copy(isBusy = true, status = "Beralih ke mode lokal…", statusIsError = false) }
                 val error = loadIntoRuntime(path, snapshot.systemPrompt, preserveConversation = true)
                 if (error == null) {
                     restoreHistoryOnNextPrompt = _uiState.value.messages.any { it.fromUser }
@@ -390,7 +390,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                             useCloudApi = false,
                             isModelReady = true,
                             modelName = File(path).name,
-                            status = "Local LLM aktif · inference di perangkat",
+                            status = "Lumi aktif · mode lokal di perangkat",
                             statusIsError = false,
                         )
                     }
@@ -429,7 +429,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         useCloudApi = false,
                         isModelReady = true,
                         modelName = File(path).name,
-                        status = "Local LLM aktif · inference di perangkat",
+                        status = "Lumi aktif · mode lokal di perangkat",
                         statusIsError = false,
                     )
                 }
@@ -494,7 +494,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         isBusy = false,
                         isModelReady = true,
                         modelName = File(localPath).name,
-                        status = "API dihapus · kembali ke Local LLM",
+                        status = "API dihapus · kembali ke mode lokal",
                         statusIsError = false,
                     )
                 }
@@ -545,7 +545,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                             activeModelPath = imported.absolutePath,
                             modelName = imported.name,
                             messages = listOf(greetingMessage()),
-                            status = "Model aktif · inference lokal",
+                            status = "Lumi aktif · mode lokal di perangkat",
                             statusIsError = false,
                             models = storage.listModels(),
                         )
@@ -648,7 +648,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         activeModelPath = entry.path,
                         modelName = entry.name,
                         messages = listOf(greetingMessage()),
-                        status = "Model aktif · inference lokal",
+                        status = "Lumi aktif · mode lokal di perangkat",
                         statusIsError = false,
                         models = storage.listModels(),
                     )
@@ -731,7 +731,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         activeModelPath = if (wasStoredActive) null else it.activeModelPath,
                         modelName = if (wasActive) null else it.modelName,
                         messages = if (wasActive) listOf(greetingMessage()) else it.messages,
-                        status = if (wasActive) "Model aktif dihapus · belum ada model" else "Model dihapus: ${entry.name}",
+                        status = if (wasActive) "Model dihapus · Lumi menunggu model baru" else "Model dihapus: ${entry.name}",
                         statusIsError = false,
                     )
                 }
@@ -892,7 +892,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             if (activePath == null || !runtimeLoaded || runtime == null) {
                 _uiState.update {
                     it.copy(
-                        status = if (it.isModelReady) "Prompt disimpan · berlaku saat model dimuat" else "Prompt disimpan · belum ada model",
+                        status = if (it.isModelReady) "Prompt Lumi disimpan · berlaku saat model dimuat" else "Prompt Lumi disimpan · belum ada model",
                         statusIsError = false,
                     )
                 }
@@ -909,7 +909,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         isBusy = false,
                         isModelReady = true,
                         messages = listOf(greetingMessage()),
-                        status = "Prompt diperbarui · percakapan dimulai ulang",
+                        status = "Kepribadian Lumi diperbarui · percakapan dimulai ulang",
                         statusIsError = false,
                     )
                 }
@@ -926,7 +926,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         isBusy = false,
                         isModelReady = true,
                         messages = listOf(greetingMessage()),
-                        status = "Prompt baru gagal diterapkan (${error.message ?: error.javaClass.simpleName}) · prompt lama dipulihkan",
+                        status = "Prompt Lumi gagal diterapkan (${error.message ?: error.javaClass.simpleName}) · prompt lama dipulihkan",
                         statusIsError = true,
                     )
                 }
@@ -967,9 +967,18 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             )
         }
         val prefs = readPrefs()
-        val savedPrompt = prefs?.get(LumiPrefKeys.SYSTEM_PROMPT)
+        val storedPrompt = prefs?.get(LumiPrefKeys.SYSTEM_PROMPT)
             ?.takeIf { it.isNotBlank() }
-            ?: DEFAULT_SYSTEM_PROMPT
+        val savedPrompt = when {
+            storedPrompt == null -> DEFAULT_SYSTEM_PROMPT
+            LumiPersona.isLegacyDefaultPrompt(storedPrompt) -> DEFAULT_SYSTEM_PROMPT
+            else -> storedPrompt
+        }
+        if (savedPrompt != storedPrompt ||
+            prefs?.get(LumiPrefKeys.SYSTEM_PROMPT_VERSION) != LumiPersona.VERSION
+        ) {
+            persistPrompt(savedPrompt)
+        }
         val storedPath = prefs?.get(LumiPrefKeys.ACTIVE_MODEL_PATH)
         val savedPath = storedPath?.takeIf { storage.exists(it) }
         val models = withContext(Dispatchers.IO) { storage.listModels() }
@@ -1010,7 +1019,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     engineAvailable = false,
                     systemPrompt = savedPrompt,
                     models = models,
-                    status = "Native runtime gagal diinisialisasi · periksa logcat",
+                    status = "Roh Lumi belum bisa bangun · periksa logcat",
                     statusIsError = true,
                 )
             }
@@ -1028,9 +1037,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     activeModelPath = null,
                     modelName = null,
                     status = if (models.isEmpty()) {
-                        "Native runtime siap · belum ada model"
+                        "Lumi siap · belum ada model"
                     } else {
-                        "Native runtime siap · pilih atau impor model"
+                        "Lumi siap · pilih atau impor model"
                     },
                     statusIsError = false,
                 )
@@ -1057,7 +1066,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     isBusy = false,
                     isModelReady = true,
-                    status = "Model aktif · inference lokal",
+                    status = "Lumi aktif · mode lokal di perangkat",
                     statusIsError = false,
                 )
             }
@@ -1266,6 +1275,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         try {
             appContext.lumiDataStore.edit { prefs ->
                 prefs[LumiPrefKeys.SYSTEM_PROMPT] = prompt
+                prefs[LumiPrefKeys.SYSTEM_PROMPT_VERSION] = LumiPersona.VERSION
             }
         } catch (e: CancellationException) {
             throw e
