@@ -14,10 +14,10 @@ class LumiContextBuilderBoundsTest {
         }
         val result = LumiConversationContextBuilder.buildUserPrompt(history, "Terbaru")
         // Should only include last 6 messages (indices 5-10)
-        assertFalse(result.contains("Pesan ke-1"))
-        assertFalse(result.contains("Pesan ke-2"))
-        assertFalse(result.contains("Pesan ke-3"))
-        assertFalse(result.contains("Pesan ke-4"))
+        assertFalse(result.lineSequence().any { it.endsWith(": Pesan ke-1") })
+        assertFalse(result.lineSequence().any { it.endsWith(": Pesan ke-2") })
+        assertFalse(result.lineSequence().any { it.endsWith(": Pesan ke-3") })
+        assertFalse(result.lineSequence().any { it.endsWith(": Pesan ke-4") })
         assertTrue(result.contains("Pesan ke-5"))
         assertTrue(result.contains("Pesan ke-10"))
     }
