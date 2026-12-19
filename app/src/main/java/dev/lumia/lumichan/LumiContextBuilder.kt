@@ -7,6 +7,8 @@ package dev.lumia.lumichan
  */
 internal object LumiContextBuilder {
     private const val MAX_MEMORY_CHARS = 1_000
+    // The <user_memory> wrapper adds one newline before and after the text.
+    private const val MAX_MEMORY_TEXT_CHARS = MAX_MEMORY_CHARS - 2
     private const val MAX_MEMORY_ITEMS = 4
 
     fun buildUserPrompt(
@@ -65,7 +67,7 @@ internal object LumiContextBuilder {
                     "- $nextCategory ".length
                 }
                 val availableForContent = (
-                    MAX_MEMORY_CHARS - length - separator - prefix.length -
+                    MAX_MEMORY_TEXT_CHARS - length - separator - prefix.length -
                         reservedSeparators - reservedPrefixes
                     ).coerceAtLeast(0)
                 val contentBudget = if (remainingEntries == 0) {
