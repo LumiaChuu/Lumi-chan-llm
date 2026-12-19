@@ -59,11 +59,23 @@ internal object LumiContextBuilder {
             entries.forEachIndexed { index, (category, content) ->
                 val separator = if (isEmpty()) 0 else 1
                 val prefix = "- $category "
-                val available = MAX_MEMORY_CHARS - length - separator - prefix.length
-                if (available <= 0) return@forEachIndexed
+                val remainingEntries = entries.size - index - 1
+                val reservedSeparators = remainingEntries
+                val reservedPrefixes = entries.drop(index + 1).sumOf { (nextCategory, _) ->
+                    "- $nextCategory ".length
+                }
+                val availableForContent = (
+                    MAX_MEMORY_CHARS - length - separator - prefix.length -
+                        reservedSeparators - reservedPrefixes
+                    ).coerceAtLeast(0)
+                val contentBudget = if (remainingEntries == 0) {
+                    availableForContent
+                } else {
+                    availableForContent / (remainingEntries + 1)
+                }
                 if (separator > 0) append("\n")
                 append(prefix)
-                append(content.take(available))
+                append(content.take(contentBudget))
             }
         }
         if (memoryText.isBlank()) return null
