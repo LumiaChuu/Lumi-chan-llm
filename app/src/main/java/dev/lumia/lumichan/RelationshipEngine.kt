@@ -7,7 +7,11 @@ internal object RelationshipEngine {
     private const val CORRECTION_INCREMENT = 0
 
     private val meaningfulSignal = Regex(
-        """\b(?:terima\s+kasih|makasih|thanks|thank\s+you|sayang(?:\s+kamu)?|kangen|rindu|cinta(?:\s+kamu)?|aku\s+(?:nyaman|percaya|sedih|capek|lelah|khawatir|takut|bahagia|bangga)|berhasil|lulus|menang|akhirnya\s+(?:bisa|jadi)|peluk(?:an)?|maaf(?:kan)?\s+aku)\b|\bingat(?:lah)?\s*:""",
+        """\b(?:terima\s+kasih|makasih|thanks|thank\s+you|sayang(?:\s+kamu)?|kangen|rindu|cinta(?:\s+kamu)?|aku\s+(?:nyaman|percaya|sedih|capek|lelah|khawatir|takut|bahagia|bangga)|berhasil|lulus|menang|akhirnya\s+(?:bisa|jadi)|peluk(?:an)?|maaf(?:kan)?\s+aku)\b|\bingat(?:lah)?(?:\s+bahwa)?\s*:""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val negatedAchievementSignal = Regex(
+        """\b(?:tidak|nggak|ngga|gak|belum)\s+(?:berhasil|lulus|menang)(?:\s+(?:berhasil|lulus|menang))?|\bgagal\s+(?:berhasil|lulus|menang)\b""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -18,7 +22,8 @@ internal object RelationshipEngine {
     fun isMeaningfulInteraction(text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.length < 3) return false
-        return meaningfulSignal.containsMatchIn(trimmed)
+        val withoutNegatedAchievements = negatedAchievementSignal.replace(trimmed, " ")
+        return meaningfulSignal.containsMatchIn(withoutNegatedAchievements)
     }
 
     fun apply(

@@ -84,6 +84,9 @@ internal class LumiRelationshipStore(context: Context) {
         }
         if (!bytes.startsWith(MAGIC)) {
             val legacy = bytes.toString(Charsets.UTF_8)
+            runCatching { JSONObject(legacy) }.getOrElse { error ->
+                throw IOException("File memori hubungan tidak valid atau terpotong.", error)
+            }
             writeEncrypted(bytes)
             return legacy
         }

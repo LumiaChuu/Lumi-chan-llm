@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,7 +46,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
@@ -74,13 +75,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,8 +99,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lumia.lumichan.data.ModelEntry
+import dev.lumia.lumichan.gguf.ModelMemoryGuard
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -282,11 +288,21 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var personalityOpen by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var notificationsGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         notificationsGranted = granted
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsGranted = hasNotificationPermission(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(state.reminders.size) {
         notificationsGranted = hasNotificationPermission(context)
@@ -311,24 +327,32 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     val canType = !state.isBusy && !state.isGenerating
     val listState = rememberLazyListState()
 
-    // Track whether user has scrolled up manually
+    // Track whether the user manually scrolled away from the bottom.
     val userScrolledUp = remember { mutableStateOf(false) }
-    LaunchedEffect(listState.firstVisibleItemIndex, listState.layoutInfo.visibleItemsInfo) {
-        val visible = listState.layoutInfo.visibleItemsInfo
-        if (visible.isNotEmpty()) {
-            val lastVisible = visible.maxByOrNull { it.index }
-            val atBottom = lastVisible?.let { it.index + 1 >= listState.layoutInfo.totalItemsCount } == true
-            if (!atBottom) userScrolledUp.value = true
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()
+            val atBottom = info.totalItemsCount == 0 || lastVisible == null ||
+                lastVisible.index >= info.totalItemsCount - 1
+            listState.isScrollInProgress to atBottom
         }
+            .distinctUntilChanged()
+            .collect { (scrolling, atBottom) ->
+                if (atBottom) {
+                    userScrolledUp.value = false
+                } else if (scrolling) {
+                    userScrolledUp.value = true
+                }
+            }
     }
 
-    // Auto-scroll only if user hasn't scrolled up, or new message arrives while at bottom
-    LaunchedEffect(state.messages.size, state.isGenerating) {
+    // Auto-scroll on new messages or streamed text only while the user stays at the bottom.
+    val lastMessageLength = state.messages.lastOrNull()?.text?.length ?: 0
+    LaunchedEffect(state.messages.size, lastMessageLength) {
         if (state.messages.isNotEmpty() && !userScrolledUp.value) {
             listState.animateScrollToItem(state.messages.lastIndex)
         }
-        // Reset scroll tracking when generation completes
-        if (!state.isGenerating) userScrolledUp.value = false
     }
 
     Scaffold(
@@ -433,6 +457,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                     Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
+                        .imePadding()
                         .padding(horizontal = 10.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -693,27 +718,25 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                 }
             }
 
-            val messagesState = state.messages
-            // Derive sanitized text once per message change, not per composition
-            val sanitizedMessages = remember(messagesState) {
-                derivedStateOf {
-                    messagesState.map { message ->
-                        val isLumi = !message.fromUser
-                        val displayText = (if (isLumi) LumiResponseFilter.sanitizeComplete(message.text) else message.text)
-                            .ifEmpty { if (state.isGenerating) "…" else "" }
-                        message.copy(text = displayText)
-                    }
-                }
-            }
-
+            val lastMessageIndex = state.messages.lastIndex
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = 12.dp),
             ) {
-                items(sanitizedMessages.value, key = { it.id }) { message ->
+                itemsIndexed(state.messages, key = { _, item -> item.id }) { index, message ->
                     val isLumi = !message.fromUser
+                    val showTypingEllipsis = isLumi && state.isGenerating && index == lastMessageIndex
+                    // Sanitize per message so unchanged bubbles skip work during streaming.
+                    val displayText = remember(message.id, message.text, isLumi, showTypingEllipsis) {
+                        val sanitized = if (isLumi) {
+                            LumiResponseFilter.sanitizeComplete(message.text)
+                        } else {
+                            message.text
+                        }
+                        sanitized.ifEmpty { if (showTypingEllipsis) "…" else "" }
+                    }
                     if (isLumi) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -862,6 +885,7 @@ private fun ModelsDialog(
     onDelete: (ModelEntry) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var pendingDelete by remember { mutableStateOf<ModelEntry?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Panel,
@@ -894,7 +918,7 @@ private fun ModelsDialog(
                                 )
                                 Text(
                                     buildString {
-                                        append(formatBytes(model.sizeBytes))
+                                        append(ModelMemoryGuard.formatBytes(model.sizeBytes))
                                         if (isActive) append(" · aktif")
                                         else if (model.path == state.activeModelPath) append(" · tidak siap")
                                     },
@@ -910,7 +934,7 @@ private fun ModelsDialog(
                             }
                             IconButton(
                                 enabled = !state.isBusy && !state.isGenerating,
-                                onClick = { onDelete(model) },
+                                onClick = { pendingDelete = model },
                             ) {
                                 Icon(
                                     Icons.Default.Delete,
@@ -925,6 +949,34 @@ private fun ModelsDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup", color = AccentDeep) } },
     )
+    pendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            containerColor = Panel,
+            titleContentColor = TextDark,
+            textContentColor = TextDark,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Hapus model?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "File ${target.name} (${ModelMemoryGuard.formatBytes(target.sizeBytes)}) akan dihapus permanen dari perangkat.",
+                    color = Muted,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.isBusy && !state.isGenerating,
+                    onClick = {
+                        pendingDelete = null
+                        onDelete(target)
+                    },
+                ) { Text("Hapus", color = Danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text("Batal", color = Muted) }
+            },
+        )
+    }
 }
 
 @Composable
@@ -1303,7 +1355,17 @@ private fun RemindersDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val exactAlarmGranted = remember { canScheduleExactAlarms(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var exactAlarmGranted by remember { mutableStateOf(canScheduleExactAlarms(context)) }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                exactAlarmGranted = canScheduleExactAlarms(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Panel,
@@ -1600,10 +1662,21 @@ private fun CloudApiDialog(
             }
         },
         confirmButton = {
+            val validBaseUrl = remember(provider, model, baseUrl) {
+                val trimmed = baseUrl.trim().trimEnd('/')
+                trimmed.isNotEmpty() && runCatching {
+                    CloudApiConfig(
+                        provider = provider,
+                        baseUrl = trimmed,
+                        model = model.trim().ifBlank { "placeholder" },
+                        apiKey = "placeholder",
+                    ).validate()
+                }.isSuccess
+            }
             TextButton(
                 enabled = !blocked &&
                     (apiKey.isNotBlank() || (state.cloudConfigured && provider == state.cloudProvider)) &&
-                    model.isNotBlank() && baseUrl.startsWith("https://"),
+                    model.isNotBlank() && validBaseUrl,
                 onClick = {
                     onSave(CloudApiConfig(provider, baseUrl.trim(), model.trim(), apiKey.trim()))
                 },
@@ -1623,17 +1696,4 @@ private fun CloudApiDialog(
             }
         },
     )
-}
-
-private fun formatBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 B"
-    if (bytes < 1024L) return "$bytes B"
-    val units = arrayOf("KB", "MB", "GB", "TB")
-    var value = bytes.toDouble()
-    var unitIndex = -1
-    while (value >= 1024.0 && unitIndex < units.lastIndex) {
-        value /= 1024.0
-        unitIndex++
-    }
-    return String.format(Locale.US, "%.1f %s", value, units[unitIndex])
 }

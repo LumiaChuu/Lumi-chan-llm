@@ -72,4 +72,15 @@ class LumiResponseFilterTest {
             LumiResponseFilter.sanitizeComplete("<think>private notes</think>Halo!"),
         )
     }
+
+    @Test
+    fun preservesThinkingHeaderMentionAfterVisibleOutputStarts() {
+        val filter = LumiResponseFilter()
+        val visible = buildString {
+            append(filter.append("Contoh teks biasa. Thinking Process: tetap tampil"))
+            append(filter.finish())
+        }
+
+        assertEquals("Contoh teks biasa. Thinking Process: tetap tampil", visible)
+    }
 }

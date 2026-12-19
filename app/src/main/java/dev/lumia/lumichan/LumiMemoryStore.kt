@@ -62,7 +62,11 @@ enum class LumiMemoryCategory(val key: String, val label: String) {
 /** Deterministic, non-LLM classification of explicit user memory requests. */
 internal object LumiMemoryClassifier {
     private val achievementRegex = Regex(
-        """\b(berhasil|lulus|menang|juara|diterima kerja|diterima di|selesai juga|akhirnya bisa|akhirnya jadi|passed|got the job|promotion|naik jabatan|wisuda|pencapaian|prestasi)\b""",
+        """\b(berhasil|lulus|menang|juara|diterima kerja|diterima di|selesai juga|akhirnya bisa|akhirnya jadi|milestone|passed|got the job|promotion|naik jabatan|wisuda|pencapaian|prestasi)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val negatedAchievementRegex = Regex(
+        """\b(tidak|nggak|ngga|gak|belum|gagal)\s+(berhasil|lulus|menang|juara|diterima|selesai)\b""",
         RegexOption.IGNORE_CASE,
     )
     private val eventRegex = Regex(
@@ -86,7 +90,7 @@ internal object LumiMemoryClassifier {
         val normalized = content.trim()
         if (normalized.isBlank()) return LumiMemoryCategory.PERSONAL
         return when {
-            achievementRegex.containsMatchIn(normalized) -> LumiMemoryCategory.EPISODIC
+            isAchievement(normalized) -> LumiMemoryCategory.EPISODIC
             relationshipRegex.containsMatchIn(normalized) -> LumiMemoryCategory.RELATIONSHIP
             contextualRegex.containsMatchIn(normalized) -> LumiMemoryCategory.CONTEXTUAL
             eventRegex.containsMatchIn(normalized) -> LumiMemoryCategory.EPISODIC
@@ -95,7 +99,12 @@ internal object LumiMemoryClassifier {
         }
     }
 
-    fun isAchievement(text: String): Boolean = achievementRegex.containsMatchIn(text.trim())
+    fun isAchievement(text: String): Boolean {
+        val normalized = text.trim()
+        if (normalized.isBlank()) return false
+        if (negatedAchievementRegex.containsMatchIn(normalized)) return false
+        return achievementRegex.containsMatchIn(normalized)
+    }
 
     fun isRelationship(text: String): Boolean = relationshipRegex.containsMatchIn(text.trim())
 
@@ -192,6 +201,11 @@ internal class LumiMemoryStore(context: Context) {
         }
         if (!bytes.startsWith(MAGIC)) {
             val legacy = bytes.toString(Charsets.UTF_8)
+            // Validate legacy JSON shape before encrypting so corrupt bytes are not
+            // silently turned into an unreadable encrypted payload.
+            runCatching { JSONArray(legacy) }.getOrElse { error ->
+                throw IOException("File memori tidak valid atau terpotong.", error)
+            }
             // Migrate atomically; if encryption fails, fail closed instead of
             // continuing to use plaintext personal memories.
             writeEncrypted(bytes)

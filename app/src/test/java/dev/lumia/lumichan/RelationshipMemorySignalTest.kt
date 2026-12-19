@@ -23,5 +23,8 @@ class RelationshipMemorySignalTest {
         assertTrue(RelationshipEngine.isMeaningfulInteraction("aku capek sekali hari ini"))
         assertTrue(RelationshipEngine.isMeaningfulInteraction("akhirnya bisa juga rilis!"))
         assertTrue(RelationshipEngine.isMeaningfulInteraction("Ingat: aku suka kopi"))
+        assertTrue(RelationshipEngine.isMeaningfulInteraction("ingat bahwa: aku suka teh"))
+        assertFalse(RelationshipEngine.isMeaningfulInteraction("aku belum berhasil lulus"))
+        assertFalse(RelationshipEngine.isMeaningfulInteraction("kemarin gagal menang lomba"))
     }
 }

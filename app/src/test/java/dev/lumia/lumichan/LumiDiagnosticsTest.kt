@@ -26,4 +26,31 @@ class LumiDiagnosticsTest {
         assertEquals("", LumiDiagnostics.sanitize(""))
         assertEquals("", LumiDiagnostics.sanitize("   "))
     }
+
+    @Test
+    fun filterPerformanceEntriesKeepsOnlyPerfBlocks() {
+        val raw = """
+            ----- 2026-01-10T10:00:00Z -----
+            event=Model loaded
+            model=qwen.gguf
+
+            ----- 2026-01-10T10:00:05Z -----
+            event=perf_local,cold=true,init_ms=10
+
+            ----- 2026-01-10T10:00:09Z -----
+            event=perf_cloud,provider=OpenAI,http=200
+
+            ----- 2026-01-10T10:00:12Z -----
+            event=Inference failed
+        """.trimIndent()
+
+        val filtered = LumiDiagnostics.filterPerformanceEntries(raw)
+        assertFalse(filtered.contains("Model loaded"))
+        assertFalse(filtered.contains("Inference failed"))
+        assertEquals(
+            "----- 2026-01-10T10:00:05Z -----\nevent=perf_local,cold=true,init_ms=10\n\n----- 2026-01-10T10:00:09Z -----\nevent=perf_cloud,provider=OpenAI,http=200\n",
+            filtered,
+        )
+        assertEquals("", LumiDiagnostics.filterPerformanceEntries("event=Model loaded\n\nevent=Other"))
+    }
 }

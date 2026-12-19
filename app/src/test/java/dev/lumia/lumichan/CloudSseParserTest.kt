@@ -1,86 +1,85 @@
 package dev.lumia.lumichan
 
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Unit tests for SSE line parsing logic (extracted from CloudLlmEngine).
- * These test the pure parsing logic without network I/O.
+ * Unit tests for [CloudSseParser] using the production pure-Kotlin parser
+ * (no `org.json` Android stub dependency).
  */
 class CloudSseParserTest {
 
     @Test
     fun parseValidDataLine() {
-        val data = "data: {"choices":[{"delta":{"content":"Halo"}}]}"
-        val token = parseSseContent(data)
-        assertEquals("Halo", token)
+        val data = """data: {"choices":[{"delta":{"content":"Halo"}}]}"""
+        assertEquals(CloudSseEvent.Content("Halo"), CloudSseParser.parseLine(data))
     }
 
     @Test
-    fun parseDoneLineReturnsEmpty() {
-        val data = "data: [DONE]"
-        val token = parseSseContent(data)
-        assertEquals("", token)
+    fun parseValidDataLineWithEscapesAndUnicode() {
+        val data = """data: {"choices":[{"delta":{"content":"Hai \"Lumi\"!\n\\ \u2665"}}]}"""
+        assertEquals(CloudSseEvent.Content("Hai \"Lumi\"!\n\\ \u2665"), CloudSseParser.parseLine(data))
     }
 
     @Test
-    fun parseEmptyDataReturnsEmpty() {
-        val data = "data: "
-        val token = parseSseContent(data)
-        assertEquals("", token)
+    fun parseDoneLineReturnsDone() {
+        assertEquals(CloudSseEvent.Done, CloudSseParser.parseLine("data: [DONE]"))
     }
 
     @Test
-    fun parseNonDataLineReturnsEmpty() {
-        val data = ": keep-alive"
-        val token = parseSseContent(data)
-        assertEquals("", token)
+    fun parseEmptyDataReturnsIgnore() {
+        assertEquals(CloudSseEvent.Ignore, CloudSseParser.parseLine("data: "))
     }
 
     @Test
-    fun parseMalformedJsonReturnsEmpty() {
-        val data = "data: not valid json"
-        val token = parseSseContent(data)
-        assertEquals("", token)
+    fun parseNonDataLineReturnsIgnore() {
+        assertEquals(CloudSseEvent.Ignore, CloudSseParser.parseLine(": keep-alive"))
     }
 
     @Test
-    fun parseMissingChoicesReturnsEmpty() {
-        val data = "data: {"foo":"bar"}"
-        val token = parseSseContent(data)
-        assertEquals("", token)
+    fun parseMalformedJsonReturnsIgnore() {
+        assertEquals(CloudSseEvent.Ignore, CloudSseParser.parseLine("data: not valid json"))
     }
 
     @Test
-    fun parseErrorEventThrows() {
-        val data = "data: {"error":{"message":"Rate limit exceeded"}}"
-        // The actual engine would throw; here we just verify the error field is detectable
-        val json = JSONObject(data)
-        val error = json.optString("error")
-        assertTrue(error.isNotBlank())
+    fun parseMissingChoicesReturnsIgnore() {
+        val data = """data: {"foo":"bar"}"""
+        assertEquals(CloudSseEvent.Ignore, CloudSseParser.parseLine(data))
     }
 
     @Test
-    fun parseDeltaWithoutContentReturnsEmpty() {
-        val data = "data: {"choices":[{"delta":{}}]}"
-        val token = parseSseContent(data)
-        assertEquals("", token)
+    fun parseNullContentReturnsIgnore() {
+        val data = """data: {"choices":[{"delta":{"content":null}}]}"""
+        assertEquals(CloudSseEvent.Ignore, CloudSseParser.parseLine(data))
     }
 
-    private fun parseSseContent(line: String): String {
-        if (!line.startsWith("data:")) return ""
-        val data = line.removePrefix("data:").trim()
-        if (data.isEmpty() || data == "[DONE]") return ""
-        return runCatching {
-            JSONObject(data)
-                .optJSONArray("choices")
-                ?.optJSONObject(0)
-                ?.optJSONObject("delta")
-                ?.optString("content")
-                .orEmpty()
-        }.getOrDefault("")
+    @Test
+    fun parseObjectErrorEventReturnsError() {
+        val data = """data: {"error":{"message":"Rate limit exceeded"}}"""
+        assertEquals(
+            CloudSseEvent.Error("Rate limit exceeded"),
+            CloudSseParser.parseLine(data),
+        )
+    }
+
+    @Test
+    fun parseStringErrorEventReturnsError() {
+        val data = """data: {"error":"Service unavailable"}"""
+        assertEquals(
+            CloudSseEvent.Error("Service unavailable"),
+            CloudSseParser.parseLine(data),
+        )
+    }
+
+    @Test
+    fun parseDeltaWithoutContentReturnsIgnore() {
+        val data = """data: {"choices":[{"delta":{}}]}"""
+        assertEquals(CloudSseEvent.Ignore, CloudSseParser.parseLine(data))
+    }
+
+    @Test
+    fun parseDeeplyNestedJsonReturnsIgnoreWithoutOverflow() {
+        val nested = "[".repeat(40) + "]".repeat(40)
+        assertEquals(CloudSseEvent.Ignore, CloudSseParser.parseLine("data: $nested"))
     }
 }

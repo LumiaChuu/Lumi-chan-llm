@@ -11,6 +11,7 @@ internal class LumiResponseFilter {
     private val pending = StringBuilder()
     private var insideReasoning = false
     private var closingMarker = CLOSE_MARKER
+    private var atResponseStart = true
 
     fun append(chunk: String): String {
         if (chunk.isEmpty()) return ""
@@ -40,23 +41,28 @@ internal class LumiResponseFilter {
                 pending.delete(0, openingIndex + OPEN_MARKER.length)
                 insideReasoning = true
                 closingMarker = CLOSE_MARKER
+                atResponseStart = false
                 continue
             }
 
-            val headerStart = firstNonWhitespaceIndex(pending)
-            if (headerStart >= 0) {
-                val available = pending.length - headerStart
-                if (available < THINKING_HEADER.length &&
-                    prefixMatches(pending, headerStart, THINKING_HEADER, available)
-                ) {
-                    // The stream may still be completing a leading reasoning heading.
-                    break
-                }
-                if (startsWithIgnoreCase(pending, headerStart, THINKING_HEADER)) {
-                    pending.delete(0, headerStart + THINKING_HEADER.length)
-                    insideReasoning = true
-                    closingMarker = FINAL_ANSWER_MARKER
-                    continue
+            if (atResponseStart) {
+                val headerStart = firstNonWhitespaceIndex(pending)
+                if (headerStart >= 0) {
+                    val available = pending.length - headerStart
+                    if (available < THINKING_HEADER.length &&
+                        prefixMatches(pending, headerStart, THINKING_HEADER, available)
+                    ) {
+                        // The stream may still be completing a leading reasoning heading.
+                        break
+                    }
+                    if (startsWithIgnoreCase(pending, headerStart, THINKING_HEADER)) {
+                        pending.delete(0, headerStart + THINKING_HEADER.length)
+                        insideReasoning = true
+                        closingMarker = FINAL_ANSWER_MARKER
+                        atResponseStart = false
+                        continue
+                    }
+                    atResponseStart = false
                 }
             }
 

@@ -44,7 +44,7 @@ class ModelStorage(context: Context) {
 
     fun uniqueDestination(preferredName: String?): File {
         val safeName = sanitizeFileName(preferredName)
-        val stem = safeName.removeSuffix(".gguf")
+        val stem = stripGgufSuffix(safeName)
         var candidate = File(modelsDir, safeName)
         var suffix = 2
         while (candidate.exists() || tempFileFor(candidate).exists()) {
@@ -69,14 +69,21 @@ class ModelStorage(context: Context) {
             ?.forEach { it.delete() }
     }
 
-    fun sanitizeFileName(raw: String?): String {
-        val base = raw.orEmpty().substringAfterLast('/').substringAfterLast('\\').trim()
-        val cleaned = buildString {
-            for (char in base) {
-                append(if (char.isLetterOrDigit() || char == '.' || char == '_' || char == '-') char else '_')
-            }
-        }.trim('.', '_')
-        val stem = cleaned.removeSuffix(".gguf").take(80).ifBlank { "model" }
-        return "$stem.gguf"
+    fun sanitizeFileName(raw: String?): String = sanitizeModelFileName(raw)
+
+    companion object {
+        internal fun stripGgufSuffix(name: String): String =
+            if (name.endsWith(".gguf", ignoreCase = true)) name.dropLast(5) else name
+
+        internal fun sanitizeModelFileName(raw: String?): String {
+            val base = raw.orEmpty().substringAfterLast('/').substringAfterLast('\\').trim()
+            val cleaned = buildString {
+                for (char in base) {
+                    append(if (char.isLetterOrDigit() || char == '.' || char == '_' || char == '-') char else '_')
+                }
+            }.trim('.', '_')
+            val stem = stripGgufSuffix(cleaned).trim('.', '_').take(80).ifBlank { "model" }
+            return "$stem.gguf"
+        }
     }
 }

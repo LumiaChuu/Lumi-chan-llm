@@ -3,8 +3,8 @@
 This project includes the following third-party component:
 
 - **llama.cpp** — https://github.com/ggml-org/llama.cpp
-  - Included as the pinned Git submodule `third_party/llama.cpp` from the project fork https://github.com/LumiaChuu/llama.cpp (branch `lumi/android-memory-fix`, commit `d6352eb8c0d9af25d09466f74e4b3ed32af81679`, based on upstream `08c00f2becc85024ef5cb4d705e402bf9a65b0a0`).
-  - Local modification in `examples/llama.android/lib/src/main/cpp/ai_chat.cpp`: disable extra KleidiAI/REPACK CPU weight buffers, 4096 context, 256-token batch, Q8_0 KV cache, and clear stale native pointers on unload.
+  - Included as the pinned Git submodule `third_party/llama.cpp` from the project fork https://github.com/LumiaChuu/llama.cpp (branch `lumi/android-runtime-optimizations`, commit `4dfa1281a5c7616a91ef0e7c5642036be8b1b05b`).
+  - Local modifications in the fork's Android binding (`examples/llama.android/lib`) include mobile memory/runtime optimizations and Kotlin runtime helpers (`cancelGeneration`, `resetConversation`, `replaceSystemPrompt`).
   - The Android library module `examples/llama.android/lib` is built as part of the app.
   - Upstream license and copyright notices are retained in the submodule's `LICENSE` file.
 

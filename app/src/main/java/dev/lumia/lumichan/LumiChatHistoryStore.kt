@@ -5,6 +5,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.core.util.AtomicFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,12 +28,19 @@ import javax.crypto.spec.GCMParameterSpec
  */
 internal class LumiChatHistoryStore(context: Context) {
     private val file = AtomicFile(File(context.filesDir, FILE_NAME))
+    private val ioMutex = Mutex()
 
-    suspend fun load(): List<ChatMessage> = withContext(Dispatchers.IO) {
+    suspend fun load(): List<ChatMessage> = ioMutex.withLock {
+        withContext(Dispatchers.IO) {
+            loadInternal()
+        }
+    }
+
+    private fun loadInternal(): List<ChatMessage> {
         val bytes = try {
             file.openRead().use { it.readBytes() }
         } catch (_: FileNotFoundException) {
-            return@withContext emptyList()
+            return emptyList()
         }
 
         if (bytes.size <= MAGIC.size + GCM_IV_BYTES || !bytes.startsWith(MAGIC)) {
@@ -50,7 +59,7 @@ internal class LumiChatHistoryStore(context: Context) {
 
         try {
             val array = JSONArray(plain.toString(Charsets.UTF_8))
-            buildList {
+            return buildList {
                 for (index in 0 until array.length()) {
                     val item = array.optJSONObject(index) ?: continue
                     val id = item.optString("id")
@@ -71,7 +80,13 @@ internal class LumiChatHistoryStore(context: Context) {
         }
     }
 
-    suspend fun save(messages: List<ChatMessage>) = withContext(Dispatchers.IO) {
+    suspend fun save(messages: List<ChatMessage>) = ioMutex.withLock {
+        withContext(Dispatchers.IO) {
+            saveInternal(messages)
+        }
+    }
+
+    private fun saveInternal(messages: List<ChatMessage>) {
         val bounded = boundMessages(messages)
         val array = JSONArray()
         bounded.forEach { message ->

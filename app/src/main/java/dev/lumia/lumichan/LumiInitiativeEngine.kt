@@ -126,11 +126,9 @@ internal object LumiInitiativeEngine {
                     firedAt == null || (now >= firedAt && now - firedAt <= REMINDER_FOLLOW_UP_WINDOW_MS)
                 }
                 ?.let { add(Candidate(LumiInitiativeKind.REMINDER_FOLLOW_UP, sanitizeHint(it), FOLLOW_UP_LEAD_MS)) }
-            context.projectTopic
-                ?.takeIf { it.isNotBlank() }
-                ?.let { add(Candidate(LumiInitiativeKind.PROJECT_PROGRESS, sanitizeHint(it), REFLECTION_LEAD_MS)) }
-            if (context.hasProjectMemory) {
-                add(Candidate(LumiInitiativeKind.PROJECT_PROGRESS, sanitizeHint(context.projectTopic ?: "proyek Lumi"), REFLECTION_LEAD_MS))
+            if (!context.projectTopic.isNullOrBlank() || context.hasProjectMemory) {
+                val topic = context.projectTopic?.takeIf { it.isNotBlank() } ?: "proyek Lumi"
+                add(Candidate(LumiInitiativeKind.PROJECT_PROGRESS, sanitizeHint(topic), REFLECTION_LEAD_MS))
             }
             val chatRecent = context.lastChatAtMillis?.let { now >= it && now - it <= CONVERSATION_RECENT_MS } == true
             if (chatRecent) {
@@ -333,7 +331,7 @@ internal object LumiInitiativeEngine {
                 }
             }
             LumiInitiativeKind.SCHEDULED_GREETING -> {
-                val variant = ((zdt.toLocalDate().toEpochDay() % 3L) + 3L).toInt()
+                val variant = (((zdt.toLocalDate().toEpochDay() % 3L) + 3L) % 3L).toInt()
                 if (focusStyle) {
                     "$period, Ororaiss. Lumi siap kalau kamu mau kerja atau ngobrol."
                 } else when (variant) {
