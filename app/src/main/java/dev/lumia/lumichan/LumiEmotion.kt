@@ -59,7 +59,7 @@ internal object LumiEmotionEngine {
         RegexOption.IGNORE_CASE,
     )
     private val userAnnoyed = Regex(
-        """\b(aku kesal|aku marah|kesal banget|marah banget|kesal sama dia|kesal sama dia|annoying banget)\b""",
+        """\b(aku kesal|aku marah|kesal banget|marah banget|kesal sama dia|annoying banget)\b""",
         RegexOption.IGNORE_CASE,
     )
     private val affection = Regex(

@@ -1,23 +1,256 @@
 package dev.lumia.lumichan
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import kotlin.time.Duration.Companion.seconds
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.EmptyCoroutineContext
+
+internal sealed interface CloudSseEvent {
+    data object Ignore : CloudSseEvent
+    data object Done : CloudSseEvent
+    data class Content(val text: String) : CloudSseEvent
+    data class Error(val message: String) : CloudSseEvent
+}
 
 /**
- * OpenAI-compatible streaming client with connection reuse, proper SSE parsing,
- * status-specific errors, bounded retries, and cancellation.
+ * Pure-Kotlin parser for OpenAI-compatible Server-Sent Event (SSE) lines.
+ * Kept independent from `org.json` so JVM unit tests exercise the exact
+ * production parser without Android SDK stubs.
+ */
+internal object CloudSseParser {
+    private const val MAX_JSON_DEPTH = 32
+
+    fun parseLine(line: String): CloudSseEvent {
+        if (!line.startsWith("data:")) return CloudSseEvent.Ignore
+        val raw = line.removePrefix("data:")
+        val data = if (raw.startsWith(" ")) raw.substring(1).trim() else raw.trim()
+        if (data.isEmpty()) return CloudSseEvent.Ignore
+        if (data == "[DONE]") return CloudSseEvent.Done
+
+        val root = runCatching { MiniJsonParser(data).parse() }.getOrNull() as? Map<*, *>
+            ?: return CloudSseEvent.Ignore
+
+        val errorValue = root["error"]
+        when (errorValue) {
+            is String -> if (errorValue.isNotBlank()) return CloudSseEvent.Error(errorValue)
+            is Map<*, *> -> {
+                val message = (errorValue["message"] as? String)?.takeIf { it.isNotBlank() }
+                    ?: "Cloud stream error"
+                return CloudSseEvent.Error(message)
+            }
+        }
+
+        val choices = root["choices"] as? List<*> ?: return CloudSseEvent.Ignore
+        val firstChoice = choices.firstOrNull() as? Map<*, *> ?: return CloudSseEvent.Ignore
+        val delta = firstChoice["delta"] as? Map<*, *> ?: return CloudSseEvent.Ignore
+        val content = delta["content"] as? String ?: return CloudSseEvent.Ignore
+        return if (content.isNotEmpty()) CloudSseEvent.Content(content) else CloudSseEvent.Ignore
+    }
+
+    private class MiniJsonParser(private val input: String) {
+        private var index = 0
+
+        fun parse(): Any? {
+            val value = parseValue(depth = 0)
+            skipWhitespace()
+            if (index != input.length) {
+                throw IllegalArgumentException("Unexpected trailing JSON content")
+            }
+            return value
+        }
+
+        private fun parseValue(depth: Int): Any? {
+            if (depth > MAX_JSON_DEPTH) {
+                throw IllegalArgumentException("JSON nesting too deep")
+            }
+            skipWhitespace()
+            if (index >= input.length) {
+                throw IllegalArgumentException("Unexpected end of JSON")
+            }
+            return when (input[index]) {
+                '{' -> parseObject(depth + 1)
+                '[' -> parseArray(depth + 1)
+                '"' -> parseString()
+                't' -> parseLiteral("true", true)
+                'f' -> parseLiteral("false", false)
+                'n' -> parseLiteral("null", null)
+                '-', in '0'..'9' -> parseNumber()
+                else -> throw IllegalArgumentException("Unexpected JSON token")
+            }
+        }
+
+        private fun parseObject(depth: Int): Map<String, Any?> {
+            index++ // '{'
+            val map = LinkedHashMap<String, Any?>()
+            skipWhitespace()
+            if (index < input.length && input[index] == '}') {
+                index++
+                return map
+            }
+            while (true) {
+                skipWhitespace()
+                if (index >= input.length || input[index] != '"') {
+                    throw IllegalArgumentException("Expected object key")
+                }
+                val key = parseString()
+                skipWhitespace()
+                if (index >= input.length || input[index] != ':') {
+                    throw IllegalArgumentException("Expected ':' after object key")
+                }
+                index++
+                map[key] = parseValue(depth)
+                skipWhitespace()
+                if (index >= input.length) {
+                    throw IllegalArgumentException("Unterminated JSON object")
+                }
+                when (input[index]) {
+                    ',' -> index++
+                    '}' -> {
+                        index++
+                        return map
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or '}' in object")
+                }
+            }
+        }
+
+        private fun parseArray(depth: Int): List<Any?> {
+            index++ // '['
+            val list = ArrayList<Any?>()
+            skipWhitespace()
+            if (index < input.length && input[index] == ']') {
+                index++
+                return list
+            }
+            while (true) {
+                list.add(parseValue(depth))
+                skipWhitespace()
+                if (index >= input.length) {
+                    throw IllegalArgumentException("Unterminated JSON array")
+                }
+                when (input[index]) {
+                    ',' -> index++
+                    ']' -> {
+                        index++
+                        return list
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or ']' in array")
+                }
+            }
+        }
+
+        private fun parseString(): String {
+            index++ // opening '"'
+            val out = StringBuilder()
+            while (index < input.length) {
+                val ch = input[index++]
+                when (ch) {
+                    '"' -> return out.toString()
+                    '\\' -> {
+                        if (index >= input.length) {
+                            throw IllegalArgumentException("Unterminated escape sequence")
+                        }
+                        when (val esc = input[index++]) {
+                            '"', '\\', '/' -> out.append(esc)
+                            'b' -> out.append('\b')
+                            'f' -> out.append('\u000C')
+                            'n' -> out.append('\n')
+                            'r' -> out.append('\r')
+                            't' -> out.append('\t')
+                            'u' -> {
+                                if (index + 4 > input.length) {
+                                    throw IllegalArgumentException("Invalid unicode escape")
+                                }
+                                val hex = input.substring(index, index + 4)
+                                val code = hex.toIntOrNull(16)
+                                    ?: throw IllegalArgumentException("Invalid unicode hex")
+                                out.append(code.toChar())
+                                index += 4
+                            }
+                            else -> throw IllegalArgumentException("Invalid escape character")
+                        }
+                    }
+                    else -> {
+                        if (ch.code < 0x20) {
+                            throw IllegalArgumentException("Unescaped control character in string")
+                        }
+                        out.append(ch)
+                    }
+                }
+            }
+            throw IllegalArgumentException("Unterminated JSON string")
+        }
+
+        private fun parseLiteral(expected: String, value: Any?): Any? {
+            if (!input.startsWith(expected, startIndex = index)) {
+                throw IllegalArgumentException("Invalid JSON literal")
+            }
+            index += expected.length
+            return value
+        }
+
+        private fun parseNumber(): Number {
+            val start = index
+            if (input[index] == '-') index++
+            if (index >= input.length || !input[index].isDigit()) {
+                throw IllegalArgumentException("Invalid JSON number")
+            }
+            if (input[index] == '0') {
+                index++
+            } else {
+                while (index < input.length && input[index].isDigit()) index++
+            }
+            var isFloating = false
+            if (index < input.length && input[index] == '.') {
+                isFloating = true
+                index++
+                if (index >= input.length || !input[index].isDigit()) {
+                    throw IllegalArgumentException("Invalid JSON fraction")
+                }
+                while (index < input.length && input[index].isDigit()) index++
+            }
+            if (index < input.length && (input[index] == 'e' || input[index] == 'E')) {
+                isFloating = true
+                index++
+                if (index < input.length && (input[index] == '+' || input[index] == '-')) index++
+                if (index >= input.length || !input[index].isDigit()) {
+                    throw IllegalArgumentException("Invalid JSON exponent")
+                }
+                while (index < input.length && input[index].isDigit()) index++
+            }
+            val token = input.substring(start, index)
+            return if (isFloating) token.toDouble() else token.toLongOrNull() ?: token.toDouble()
+        }
+
+        private fun skipWhitespace() {
+            while (index < input.length) {
+                when (input[index]) {
+                    ' ', '\t', '\r', '\n' -> index++
+                    else -> return
+                }
+            }
+        }
+    }
+}
+
+/**
+ * OpenAI-compatible streaming client with JVM keep-alive socket reuse,
+ * SSE parsing, status-specific errors, bounded pre-stream retries, and
+ * thread-safe cancellation.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class CloudLlmEngine(
@@ -26,7 +259,7 @@ internal class CloudLlmEngine(
 ) : LocalLlmEngine {
 
     /** Optional callback for performance metrics. */
-    var onMetrics: ((CloudMetrics) -> Unit)? = null
+    @Volatile var onMetrics: ((CloudMetrics) -> Unit)? = null
 
     data class CloudMetrics(
         val connectHeadersMs: Long,
@@ -35,11 +268,13 @@ internal class CloudLlmEngine(
         val totalMs: Long,
         val httpStatus: Int,
         val chunks: Int,
+        val retries: Int = 0,
     )
-    @Volatile private var systemPrompt: String = initialSystemPrompt
 
-    // Shared connection handle (kept alive between calls)
-    @Volatile private var sharedConnection: HttpURLConnection? = null
+    @Volatile private var systemPrompt: String = initialSystemPrompt
+    private val connectionLock = Any()
+    private var activeConnection: HttpURLConnection? = null
+    private var activeCancelFlag: AtomicBoolean? = null
 
     fun updateSystemPrompt(prompt: String) {
         require(prompt.isNotBlank())
@@ -51,16 +286,37 @@ internal class CloudLlmEngine(
     }
 
     /** Cloud inference is stateless; no model or persistent native resource is held. */
-    override suspend fun unloadModel() = Unit
+    override suspend fun unloadModel() {
+        cancelGeneration()
+    }
+
+    override fun cancelGeneration() {
+        val connToDisconnect: HttpURLConnection?
+        synchronized(connectionLock) {
+            activeCancelFlag?.set(true)
+            connToDisconnect = activeConnection
+            activeConnection = null
+        }
+        disconnectAsync(connToDisconnect)
+    }
+
+    override suspend fun resetConversation() = Unit
+
+    override suspend fun replaceSystemPrompt(systemPrompt: String) {
+        updateSystemPrompt(systemPrompt)
+    }
 
     override fun generate(prompt: String, maxTokens: Int): Flow<String> = callbackFlow {
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         require(maxTokens > 0) { "maxTokens must be greater than zero." }
 
-        var activeConnection: HttpURLConnection? = null
-        var connectionOpened = false
+        val requestCancelled = AtomicBoolean(false)
+        synchronized(connectionLock) {
+            activeCancelFlag = requestCancelled
+        }
+
         var httpStatus = 0
-        var retryCount = 0
+        var retries = 0
         var chunks = 0
         val connStartMs = System.currentTimeMillis()
         var headersEndMs = 0L
@@ -72,133 +328,189 @@ internal class CloudLlmEngine(
                 val messages = JSONArray()
                     .put(JSONObject().put("role", "system").put("content", systemPrompt))
                     .put(JSONObject().put("role", "user").put("content", prompt))
-                val body = JSONObject()
+                val payloadBytes = JSONObject()
                     .put("model", config.model)
                     .put("messages", messages)
                     .put("max_tokens", maxTokens)
                     .put("stream", true)
+                    .toString()
+                    .toByteArray(StandardCharsets.UTF_8)
+                val endpointUrl = URL(config.chatCompletionsUrl())
 
-                // Reuse an idle keep-alive connection if available
-                var connection: HttpURLConnection? = null
-                synchronized(this) {
-                    connection = sharedConnection
-                    sharedConnection = null
-                }
+                var attempt = 0
+                while (true) {
+                    if (requestCancelled.get()) throw CancellationException("Cloud request cancelled")
 
-                if (connection == null) {
-                    connection = (URL(config.chatCompletionsUrl()).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = CONNECT_TIMEOUT_MS
-                        readTimeout = READ_TIMEOUT_MS
-                        doOutput = true
-                        setRequestProperty("Authorization", "Bearer ${config.apiKey}")
-                        setRequestProperty("Content-Type", "application/json")
-                        setRequestProperty("Accept", "text/event-stream")
-                        setRequestProperty("Connection", "keep-alive")
-                    }
-                } else {
-                    // Already connected; just set output + headers
-                    connection.doOutput = true
-                }
-                activeConnection = connection
-                connectionOpened = true
+                    var connection: HttpURLConnection? = null
+                    var keepConnectionAlive = false
+                    try {
+                        // Always open a fresh HttpURLConnection instance; draining and closing
+                        // the response stream lets the platform HTTP pool reuse keep-alive sockets.
+                        connection = (endpointUrl.openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = CONNECT_TIMEOUT_MS
+                            readTimeout = READ_TIMEOUT_MS
+                            doOutput = true
+                            setFixedLengthStreamingMode(payloadBytes.size)
+                            setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+                            setRequestProperty("Content-Type", "application/json")
+                            setRequestProperty("Accept", "text/event-stream")
+                            setRequestProperty("Connection", "keep-alive")
+                        }
+                        synchronized(connectionLock) {
+                            if (requestCancelled.get()) {
+                                throw CancellationException("Cloud request cancelled")
+                            }
+                            activeConnection = connection
+                        }
 
-                connection.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
+                        connection.outputStream.use { it.write(payloadBytes) }
 
-                httpStatus = connection.responseCode
-                headersEndMs = System.currentTimeMillis()
+                        httpStatus = connection.responseCode
+                        headersEndMs = System.currentTimeMillis()
 
-                if (httpStatus !in 200..299) {
-                    val errorMessage = mapHttpError(httpStatus)
-                    throw IllegalStateException("Cloud API gagal (HTTP $httpStatus): $errorMessage")
-                }
+                        if (httpStatus !in 200..299) {
+                            // Drain error stream so sockets do not linger, without surfacing body text.
+                            runCatching { connection.errorStream?.use { it.readBytes() } }
+                            if (isTransientStatus(httpStatus) && attempt < MAX_RETRIES && !requestCancelled.get()) {
+                                disconnectAsync(clearActiveIfSame(connection))
+                                connection = null
+                                attempt++
+                                retries = attempt
+                                delay(RETRY_BACKOFF_MS * attempt)
+                                continue
+                            }
+                            throw IllegalStateException("Cloud API gagal (HTTP $httpStatus): ${mapHttpError(httpStatus)}")
+                        }
 
-                BufferedReader(InputStreamReader(connection.inputStream, StandardCharsets.UTF_8)).use { reader ->
-                    var line: String?
-                    while (true) {
-                        line = reader.readLine()
-                        if (line == null) break
-                        if (firstSseMs == 0L) firstSseMs = System.currentTimeMillis()
-                        if (!line.startsWith("data:")) continue
-                        val data = line.removePrefix("data:").trim()
-                        if (data.isEmpty()) continue
-                        if (data == "[DONE]") break
-
-                        val token = runCatching {
-                            JSONObject(data)
-                                .optJSONArray("choices")
-                                ?.optJSONObject(0)
-                                ?.optJSONObject("delta")
-                                ?.optString("content")
-                                .orEmpty()
-                        }.getOrDefault("")
-
-                        // Handle error event inside stream
-                        if (token.isEmpty()) {
-                            val maybeError = runCatching { JSONObject(data).optString("error") }.getOrNull()
-                            if (maybeError != null && maybeError.isNotBlank()) {
-                                throw IllegalStateException("Cloud stream error: $maybeError")
+                        BufferedReader(
+                            InputStreamReader(connection.inputStream, StandardCharsets.UTF_8)
+                        ).use { reader ->
+                            while (true) {
+                                if (requestCancelled.get()) {
+                                    throw CancellationException("Cloud request cancelled")
+                                }
+                                val line = reader.readLine() ?: break
+                                if (firstSseMs == 0L) firstSseMs = System.currentTimeMillis()
+                                when (val event = CloudSseParser.parseLine(line)) {
+                                    CloudSseEvent.Ignore -> Unit
+                                    CloudSseEvent.Done -> break
+                                    is CloudSseEvent.Error -> {
+                                        throw IllegalStateException("Cloud stream error: ${event.message}")
+                                    }
+                                    is CloudSseEvent.Content -> {
+                                        chunks++
+                                        if (firstVisibleMs == 0L) {
+                                            firstVisibleMs = System.currentTimeMillis()
+                                        }
+                                        send(event.text)
+                                    }
+                                }
                             }
                         }
 
-                        if (token.isNotEmpty()) {
-                            chunks++
-                            if (firstVisibleMs == 0L) firstVisibleMs = System.currentTimeMillis()
-                            trySend(token).getOrThrow()
+                        keepConnectionAlive = !requestCancelled.get()
+                        break
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: IOException) {
+                        if (requestCancelled.get()) {
+                            throw CancellationException("Cloud request cancelled", error)
+                        }
+                        if (chunks == 0 && attempt < MAX_RETRIES) {
+                            disconnectAsync(clearActiveIfSame(connection))
+                            connection = null
+                            attempt++
+                            retries = attempt
+                            delay(RETRY_BACKOFF_MS * attempt)
+                            continue
+                        }
+                        throw error
+                    } finally {
+                        val released = clearActiveIfSame(connection)
+                        if (!keepConnectionAlive) {
+                            disconnectAsync(released ?: connection)
                         }
                     }
                 }
-                val totalMs = System.currentTimeMillis() - connStartMs
-                if (onMetrics != null) {
-                    onMetrics!!(CloudMetrics(
-                        connectHeadersMs = headersEndMs - connStartMs,
-                        firstSseMs = if (firstSseMs > 0L) firstSseMs - connStartMs else 0L,
-                        firstVisibleMs = if (firstVisibleMs > 0L) firstVisibleMs - connStartMs else 0L,
-                        totalMs = totalMs,
-                        httpStatus = httpStatus,
-                        chunks = chunks,
-                    ))
-                }
+
+                emitMetrics(connStartMs, headersEndMs, firstSseMs, firstVisibleMs, httpStatus, chunks, retries)
                 close()
+            } catch (error: CancellationException) {
+                close()
+                throw error
             } catch (error: Exception) {
-                val totalMs = System.currentTimeMillis() - connStartMs
-                if (onMetrics != null) {
-                    onMetrics!!(CloudMetrics(
-                        connectHeadersMs = if (headersEndMs > 0L) headersEndMs - connStartMs else 0L,
-                        firstSseMs = if (firstSseMs > 0L) firstSseMs - connStartMs else 0L,
-                        firstVisibleMs = if (firstVisibleMs > 0L) firstVisibleMs - connStartMs else 0L,
-                        totalMs = totalMs,
-                        httpStatus = httpStatus,
-                        chunks = chunks,
-                    ))
-                }
+                emitMetrics(connStartMs, headersEndMs, firstSseMs, firstVisibleMs, httpStatus, chunks, retries)
                 close(error)
             } finally {
-                val conn = activeConnection
-                // Return connection to pool for reuse if still healthy
-                if (conn != null && httpStatus in 200..299 && conn.responseCode in 200..299) {
-                    // Ensure we read to end; already done above. Just keep for next call.
-                    synchronized(this) {
-                        if (sharedConnection == null) {
-                            sharedConnection = conn
-                        } else {
-                            conn.disconnect()
-                        }
+                synchronized(connectionLock) {
+                    if (activeCancelFlag === requestCancelled) {
+                        activeCancelFlag = null
                     }
-                } else {
-                    conn?.disconnect()
                 }
-                activeConnection = null
             }
         }
 
         awaitClose {
+            requestCancelled.set(true)
+            val connToDisconnect: HttpURLConnection?
+            synchronized(connectionLock) {
+                if (activeCancelFlag === requestCancelled) {
+                    activeCancelFlag = null
+                }
+                connToDisconnect = activeConnection
+                activeConnection = null
+            }
             worker.cancel()
-            // On explicit cancel or timeout, discard pooled connection to force fresh handshake
-            val conn = activeConnection ?: (synchronized(this) { sharedConnection?.also { sharedConnection = null } })
-            conn?.disconnect()
+            disconnectAsync(connToDisconnect)
         }
     }
+
+    private fun clearActiveIfSame(connection: HttpURLConnection?): HttpURLConnection? {
+        if (connection == null) return null
+        return synchronized(connectionLock) {
+            if (activeConnection === connection) {
+                activeConnection = null
+                connection
+            } else {
+                null
+            }
+        }
+    }
+
+    private fun disconnectAsync(connection: HttpURLConnection?) {
+        if (connection == null) return
+        Dispatchers.IO.dispatch(EmptyCoroutineContext, Runnable {
+            runCatching { connection.disconnect() }
+        })
+    }
+
+    private fun emitMetrics(
+        connStartMs: Long,
+        headersEndMs: Long,
+        firstSseMs: Long,
+        firstVisibleMs: Long,
+        httpStatus: Int,
+        chunks: Int,
+        retries: Int,
+    ) {
+        val callback = onMetrics ?: return
+        val totalMs = System.currentTimeMillis() - connStartMs
+        callback(
+            CloudMetrics(
+                connectHeadersMs = if (headersEndMs > 0L) headersEndMs - connStartMs else 0L,
+                firstSseMs = if (firstSseMs > 0L) firstSseMs - connStartMs else 0L,
+                firstVisibleMs = if (firstVisibleMs > 0L) firstVisibleMs - connStartMs else 0L,
+                totalMs = totalMs,
+                httpStatus = httpStatus,
+                chunks = chunks,
+                retries = retries,
+            )
+        )
+    }
+
+    private fun isTransientStatus(status: Int): Boolean =
+        status == 429 || status == 502 || status == 503 || status == 504
 
     private fun mapHttpError(status: Int): String = when (status) {
         400 -> "Permintaan tidak valid (cek model/parameter)"
@@ -213,5 +525,7 @@ internal class CloudLlmEngine(
     companion object {
         const val CONNECT_TIMEOUT_MS = 20_000
         const val READ_TIMEOUT_MS = 120_000
+        const val MAX_RETRIES = 2
+        const val RETRY_BACKOFF_MS = 500L
     }
 }

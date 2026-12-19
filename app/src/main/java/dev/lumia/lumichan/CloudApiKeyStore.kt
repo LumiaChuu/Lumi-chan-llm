@@ -16,10 +16,13 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * AES-256-GCM encrypted API profile storage.
  *
- * Primary copy is protected by an Android Keystore key. A second app-key
- * encrypted copy is always stored as a recovery path for devices where the
- * Keystore key becomes unusable across updates/reboots. Saves are read back
- * immediately so a silent persistence failure is surfaced to the user.
+ * Primary copy is protected by an Android Keystore key. A second recovery
+ * copy encrypted with a random app-private AES-256-GCM key stored in the same
+ * SharedPreferences is kept for devices where the Keystore key becomes
+ * unusable across updates/reboots (this relies on Android app sandboxing and
+ * is weaker than Keystore-only protection against a compromised/rooted device).
+ * Saves are read back immediately so a silent persistence failure is surfaced
+ * to the user.
  */
 internal class CloudApiKeyStore(context: Context) {
     private val preferences = context.applicationContext

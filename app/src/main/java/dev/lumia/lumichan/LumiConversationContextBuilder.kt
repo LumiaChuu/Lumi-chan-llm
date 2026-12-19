@@ -33,8 +33,12 @@ internal object LumiConversationContextBuilder {
             lines.forEach(::appendLine)
             appendLine("</conversation_history>")
             appendLine()
-            appendLine("PESAN TERBARU:")
-            append(latestPrompt)
+            if (latestPrompt.contains("\n\nPESAN TERBARU:\n")) {
+                append(latestPrompt)
+            } else {
+                appendLine("PESAN TERBARU:")
+                append(latestPrompt)
+            }
         }
     }
 

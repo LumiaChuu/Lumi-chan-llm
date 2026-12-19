@@ -155,12 +155,17 @@ internal object LumiReminderScheduler {
             if (reminder.triggerAtMillis > now) {
                 runCatching { schedule(appContext, reminder) }
             } else {
-                if (now - reminder.triggerAtMillis <= MISSED_NOTIFY_WINDOW_MS) {
+                val expiredBeyondWindow = now - reminder.triggerAtMillis > MISSED_NOTIFY_WINDOW_MS
+                val notified = if (!expiredBeyondWindow) {
                     runCatching {
                         LumiNotificationHelper.showReminder(appContext, reminder.id, reminder.message)
-                    }
+                    }.getOrDefault(false)
+                } else {
+                    false
                 }
-                runCatching { store.remove(reminder.id) }
+                if (expiredBeyondWindow || notified) {
+                    runCatching { store.remove(reminder.id) }
+                }
             }
         }
     }
@@ -203,15 +208,16 @@ internal object LumiNotificationHelper {
         }.getOrDefault(true)
     }
 
-    fun showReminder(context: Context, id: String, message: String) {
+    fun showReminder(context: Context, id: String, message: String): Boolean {
         val appContext = context.applicationContext
         ensureChannel(
             appContext,
             REMINDER_CHANNEL_ID,
             "Pengingat Lumi",
             "Pengingat dan alarm dari Lumi-chan",
+            NotificationManager.IMPORTANCE_HIGH,
         )
-        if (!canPostNotifications(appContext)) return
+        if (!canPostNotifications(appContext)) return false
         val body = message.trim().ifBlank { "Pengingat dari Lumi" }.take(240)
         val openIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -232,9 +238,9 @@ internal object LumiNotificationHelper {
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
             .build()
-        runCatching {
+        return runCatching {
             NotificationManagerCompat.from(appContext).notify(id.hashCode() and 0x7fffffff, notification)
-        }
+        }.isSuccess
     }
 
     /** Posts one proactive Lumi initiative. Never called for reminders, which use their own channel. */
@@ -245,6 +251,7 @@ internal object LumiNotificationHelper {
             INITIATIVE_CHANNEL_ID,
             "Inisiatif Lumi",
             "Sapaan, progres proyek, dan tindak lanjut dari Lumi-chan",
+            NotificationManager.IMPORTANCE_DEFAULT,
         )
         if (!canPostNotifications(appContext)) return false
         val safeTitle = title.trim().ifBlank { "Lumi-chan ♡" }.take(80)
@@ -274,13 +281,19 @@ internal object LumiNotificationHelper {
         }.isSuccess
     }
 
-    private fun ensureChannel(context: Context, id: String, name: String, descriptionText: String) {
+    private fun ensureChannel(
+        context: Context,
+        id: String,
+        name: String,
+        descriptionText: String,
+        importance: Int,
+    ) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(id) != null) return
         val channel = NotificationChannel(
             id,
             name,
-            NotificationManager.IMPORTANCE_HIGH,
+            importance,
         ).apply {
             description = descriptionText
             enableVibration(true)

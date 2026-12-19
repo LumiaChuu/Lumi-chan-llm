@@ -1,6 +1,7 @@
 package dev.lumia.lumichan
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -56,10 +57,25 @@ class LumiContextBuilderBoundsTest {
         }
         val result = LumiContextBuilder.buildUserPrompt("Tanya", memories)
         // Memory block should be truncated to MAX_MEMORY_CHARS (1000)
-        val memorySection = result.substringAfter("<user_memory>").substringBefore("</user_memory>")
+        val memorySection = result
+            .substringAfter("<user_memory>")
+            .substringBefore("</user_memory>")
+            .trim()
         assertTrue(memorySection.length <= 1000)
         // Should only include first 4 items (MAX_MEMORY_ITEMS)
         val lines = memorySection.lines().filter { it.startsWith("- [") }.toList()
         assertEquals(4, lines.size)
+    }
+
+    @Test
+    fun conversationContextBuilderAvoidsDuplicateLatestHeaderWhenCombined() {
+        val history = listOf(ChatMessage("1", "Halo Lumi", fromUser = true))
+        val memoryPrompt = LumiContextBuilder.buildUserPrompt(
+            message = "Apa kabar?",
+            memories = listOf(LumiMemory("m1", "Personal", "Suka kopi", 1L)),
+        )
+        val combined = LumiConversationContextBuilder.buildUserPrompt(history, memoryPrompt)
+        val headerCount = Regex("PESAN TERBARU:").findAll(combined).count()
+        assertEquals(1, headerCount)
     }
 }

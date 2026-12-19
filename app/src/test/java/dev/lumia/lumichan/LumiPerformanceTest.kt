@@ -35,7 +35,7 @@ class LumiPerformanceTest {
     }
 
     @Test
-    fun formatLocalColdFalseOmitsColdFlag() {
+    fun formatLocalColdFalseIncludesFalseFlag() {
         val line = LumiPerformance.formatLocal(
             cold = false,
             initMs = 0,
@@ -93,5 +93,38 @@ class LumiPerformanceTest {
         )
 
         assertTrue(line.contains("model=model_with_commas"))
+    }
+
+    @Test
+    fun exportJoinsRecordedEventsWithNewline() {
+        val first = LumiPerformance.formatLocal(
+            cold = false,
+            initMs = 1,
+            loadMs = 2,
+            prefillMs = 3,
+            ttftRawMs = 4,
+            ttftVisibleMs = 5,
+            totalMs = 6,
+            rawPieces = 7,
+            visibleChars = 8,
+            modelName = "export-test-a",
+        )
+        val second = LumiPerformance.formatLocal(
+            cold = false,
+            initMs = 1,
+            loadMs = 2,
+            prefillMs = 3,
+            ttftRawMs = 4,
+            ttftVisibleMs = 5,
+            totalMs = 6,
+            rawPieces = 7,
+            visibleChars = 8,
+            modelName = "export-test-b",
+        )
+        LumiPerformance.record(first)
+        LumiPerformance.record(second)
+
+        val exported = LumiPerformance.export()
+        assertTrue(exported.contains("$first\n$second"))
     }
 }

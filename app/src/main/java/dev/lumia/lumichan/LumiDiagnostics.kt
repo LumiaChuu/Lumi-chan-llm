@@ -23,7 +23,7 @@ internal object LumiDiagnostics {
     private const val DIRECTORY_NAME = "diagnostics"
     private const val FILE_NAME = "lumi-debug.log"
     private const val MAX_LOG_BYTES = 512L * 1024L
-    private const val MAX_EVENT_LENGTH = 120
+    private const val MAX_EVENT_LENGTH = 300
     private const val MAX_MESSAGE_LENGTH = 300
 
     private val lock = Any()
@@ -40,7 +40,7 @@ internal object LumiDiagnostics {
                 val file = logFile(appContext)
                 file.parentFile?.mkdirs()
                 if (file.exists() && file.length() > MAX_LOG_BYTES) {
-                    file.delete()
+                    rotateLog(file)
                 }
 
                 FileOutputStream(file, true).bufferedWriter().use { writer ->
@@ -87,19 +87,37 @@ internal object LumiDiagnostics {
         }
     }
 
-    /** Exports performance events appended to the same diagnostics file. */
+    /** Exports performance events recorded in the diagnostics log. */
     fun exportPerformance(context: Context, destination: Uri) {
         val appContext = context.applicationContext
         val file = logFile(appContext)
         if (!file.exists()) {
             throw IOException("Belum ada log diagnostik untuk diekspor.")
         }
+        val filtered = filterPerformanceEntries(file.readText())
+        if (filtered.isBlank()) {
+            throw IOException("Belum ada metrik performa untuk diekspor.")
+        }
         val output = appContext.contentResolver.openOutputStream(destination)
             ?: throw IOException("Tidak dapat menulis ke lokasi yang dipilih.")
-        output.use { target ->
-            file.inputStream().use { source ->
-                source.copyTo(target)
+        output.bufferedWriter().use { writer ->
+            writer.write(filtered)
+        }
+    }
+
+    internal fun filterPerformanceEntries(rawLog: String): String =
+        rawLog.split(Regex("\\r?\\n\\r?\\n"))
+            .filter { block ->
+                block.lineSequence().any { it.startsWith("event=perf_local") || it.startsWith("event=perf_cloud") }
             }
+            .joinToString("\n\n")
+            .let { if (it.isNotEmpty()) "$it\n" else "" }
+
+    private fun rotateLog(file: File) {
+        val backup = File(file.parentFile, "$FILE_NAME.1")
+        if (backup.exists()) backup.delete()
+        if (!file.renameTo(backup)) {
+            file.delete()
         }
     }
 

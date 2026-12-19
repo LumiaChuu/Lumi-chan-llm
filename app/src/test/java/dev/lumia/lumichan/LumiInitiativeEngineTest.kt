@@ -478,4 +478,19 @@ class LumiInitiativeEngineTest {
             ),
         )
     }
+
+    @Test
+    fun scheduledGreetingsRotateAcrossConsecutiveDays() {
+        val messages = (10..12).map { day ->
+            val plan = LumiInitiativeEngine.plan(
+                context = LumiInitiativeContext(nowMillis = at(2026, 1, day, 8, 0)),
+                preferences = defaultPrefs,
+                zone = zone,
+            )!!
+            assertEquals(LumiInitiativeKind.SCHEDULED_GREETING, plan.kind)
+            plan.message
+        }
+
+        assertEquals(3, messages.toSet().size)
+    }
 }

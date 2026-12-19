@@ -87,9 +87,9 @@ gradle :app:assembleDebug
 
 Upstream: https://github.com/ggml-org/llama.cpp
 
-Pinned fork: https://github.com/LumiaChuu/llama.cpp branch `lumi/android-memory-fix`, commit `d6352eb8c0d9af25d09466f74e4b3ed32af81679` (based on upstream `08c00f2becc85024ef5cb4d705e402bf9a65b0a0`).
+Pinned fork: https://github.com/LumiaChuu/llama.cpp branch `lumi/android-runtime-optimizations`, commit `4dfa1281a5c7616a91ef0e7c5642036be8b1b05b`.
 
-The mobile memory patch in `examples/llama.android/lib/src/main/cpp/ai_chat.cpp` disables the extra KleidiAI/REPACK weight-copy buffers (which added gigabytes of anonymous RAM and caused force-closes during model load on 8 GB phones), caps context at 4096 tokens, uses 256-token batches, and enables a Q8_0 KV cache. The upstream Kotlin API still exposes only model loading, one system prompt immediately after loading, token streaming, benchmark, and cleanup; context/thread/temperature controls are intentionally not presented as working. `ModelMemoryGuard` additionally rejects models larger than 45% of device RAM (and loads when available RAM is below 900 MB) before calling native code.
+The fork's Android binding adds mobile memory/runtime optimizations plus `cancelGeneration()`, `resetConversation()`, and `replaceSystemPrompt()` in the Kotlin `InferenceEngine` interface. Context/thread/temperature controls are intentionally not presented as working in the UI. `ModelMemoryGuard` additionally rejects models larger than 45% of device RAM (and loads when available RAM is below 900 MB) before calling native code.
 
 ## Privacy
 

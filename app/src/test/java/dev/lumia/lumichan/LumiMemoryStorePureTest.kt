@@ -159,4 +159,12 @@ class LumiMemoryStorePureTest {
 
         assertTrue(LumiMemoryStore.relevantMemories(memories, "zzzz qqqq").isEmpty())
     }
+
+    @Test
+    fun achievementDetectorRejectsNegatedOutcomes() {
+        assertTrue(LumiMemoryClassifier.isAchievement("Aku berhasil lulus sidang skripsi"))
+        assertFalse(LumiMemoryClassifier.isAchievement("Aku belum berhasil lulus ujian"))
+        assertFalse(LumiMemoryClassifier.isAchievement("Kemarin gagal menang lomba"))
+        assertFalse(LumiMemoryClassifier.isAchievement("Aku tidak berhasil selesai hari ini"))
+    }
 }
