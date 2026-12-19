@@ -159,7 +159,7 @@ internal object LumiPerformance {
         return buildString {
             append("perf_cloud")
             append(",provider=").append(provider)
-            append(",model=").append(model.replace(",", "_"))
+            append(",model=").append(model.replace(",", "_").replace("/", "_"))
             append(",conn_headers_ms=").append(connectHeadersMs)
             append(",first_sse_ms=").append(firstSseMs)
             append(",ttft_vis_ms=").append(ttftVisibleMs)
