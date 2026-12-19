@@ -14,7 +14,7 @@ class CloudSseParserTest {
 
     @Test
     fun parseValidDataLine() {
-        val data = "data: {"choices":[{"delta":{"content":"Halo"}}]}"
+        val data = """data: {"choices":[{"delta":{"content":"Halo"}}]}"""
         val token = parseSseContent(data)
         assertEquals("Halo", token)
     }
@@ -49,23 +49,23 @@ class CloudSseParserTest {
 
     @Test
     fun parseMissingChoicesReturnsEmpty() {
-        val data = "data: {"foo":"bar"}"
+        val data = """data: {"foo":"bar"}"""
         val token = parseSseContent(data)
         assertEquals("", token)
     }
 
     @Test
     fun parseErrorEventThrows() {
-        val data = "data: {"error":{"message":"Rate limit exceeded"}}"
+        val data = """data: {"error":{"message":"Rate limit exceeded"}}"""
         // The actual engine would throw; here we just verify the error field is detectable
-        val json = JSONObject(data)
-        val error = json.optString("error")
+        val json = JSONObject(data.removePrefix("data:").trim())
+        val error = json.optJSONObject("error")?.optString("message").orEmpty()
         assertTrue(error.isNotBlank())
     }
 
     @Test
     fun parseDeltaWithoutContentReturnsEmpty() {
-        val data = "data: {"choices":[{"delta":{}}]}"
+        val data = """data: {"choices":[{"delta":{}}]}"""
         val token = parseSseContent(data)
         assertEquals("", token)
     }
