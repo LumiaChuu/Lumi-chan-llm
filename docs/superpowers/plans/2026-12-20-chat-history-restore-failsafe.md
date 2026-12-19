@@ -27,27 +27,27 @@
 **Files:** Create ChatHistoryRecoveryPolicy.kt and ChatHistoryRecoveryPolicyTest.kt.
 **Interface:** ChatHistoryRecoveryPolicy.canPersist(recoveryRequired: Boolean, explicitUserReset: Boolean = false): Boolean.
 - [ ] Write failing tests for normal writes, blocked autosave, blocked implicit clear, and explicitly confirmed reset.
-- [ ] Run focused JUnit test and confirm it fails before implementation.
-- [ ] Implement the pure rule !recoveryRequired || explicitUserReset.
-- [ ] Re-run focused test and expect all assertions to pass.
-- [ ] Commit policy and test.
+- [x] Confirm missing policy with a Kotlin compile-time RED check; Gradle focused task was attempted but blocked by missing Android SDK/NDK.
+- [x] Implement the pure rule !recoveryRequired || explicitUserReset.
+- [x] Re-run all four policy cases through an isolated Kotlin/JUnit-compatible runner; all passed.
+- [x] Commit policy and test (94338f7).
 
 ### Task 2: ViewModel recovery lifecycle
 **Files:** Modify LumiChatViewModel.kt and LumiChatHistoryStore.kt; create ChatHistoryRecordValidator.kt; extend ChatHistoryRecoveryPolicyTest.kt and create ChatHistoryRecordValidatorTest.kt.
 **Interfaces:** Add historyRecoveryRequired: Boolean and historyRecoveryError: String? to ChatUiState; add retryChatHistoryRestore() and discardUnreadableHistoryAndStartNewChat(); change clearChatHistory(explicitUserReset: Boolean = false): Boolean.
-- [ ] Add tests for all write-permission combinations and strict persisted-record validation (string ID, nonblank text, boolean sender flag).
-- [ ] Verify tests fail before implementation.
-- [ ] Change initialization so only load exceptions set recovery-required; missing-file behavior stays unchanged. Reject malformed JSON records rather than silently skipping them.
-- [ ] Guard saveChatHistory() and implicit clearChatHistory(); re-check inside mutex before writing.
-- [ ] Implement retry; clear recovery state only after successful load.
-- [ ] Implement explicit reset; delegate to existing startNewChat() only after empty history is saved successfully.
-- [ ] Run :app:testDebugUnitTest.
+- [x] Add tests for write-permission combinations and strict persisted-record validation (string ID, nonblank text, boolean sender flag).
+- [x] Verify the new validator test fails to compile before implementation (unresolved validator symbol).
+- [x] Change initialization so only load exceptions set recovery-required; missing-file behavior stays unchanged. Reject malformed JSON records rather than silently skipping them.
+- [x] Guard saveChatHistory() and implicit clearChatHistory(); re-check inside mutex before writing.
+- [x] Implement retry; clear recovery state only after successful load.
+- [x] Implement explicit reset; delegate to existing startNewChat() only after empty history is saved successfully.
+- [ ] Run :app:testDebugUnitTest (blocked: Android SDK/NDK unavailable in Termux).
 
 ### Task 3: Recovery UI and full verification
 **Files:** Modify MainActivity.kt.
-- [ ] Add compact warning banner explaining original history is preserved and normal saving is paused.
-- [ ] Add retry and explicit destructive-reset buttons; allow recovery action even without loaded model.
-- [ ] Run :app:testDebugUnitTest.
-- [ ] Run :app:assembleDebug.
-- [ ] Review git diff --check, status, complete diff; confirm only approved worktree changed.
-- [ ] Commit UI and integration changes.
+- [x] Add compact warning banner explaining original history is preserved and normal saving is paused.
+- [x] Add retry and explicit destructive-reset buttons; allow recovery action even without loaded model.
+- [ ] Run :app:testDebugUnitTest (blocked: Android SDK/NDK unavailable in Termux).
+- [ ] Run :app:assembleDebug (blocked: Android SDK/NDK unavailable in Termux).
+- [x] Review git diff --check, status, complete diff; confirm only approved worktree changed.
+- [x] Commit UI and integration changes (de2f37c).
