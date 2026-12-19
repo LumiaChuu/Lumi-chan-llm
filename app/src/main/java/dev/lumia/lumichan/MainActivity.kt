@@ -286,6 +286,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var remindersOpen by remember { mutableStateOf(false) }
     var cloudApiOpen by remember { mutableStateOf(false) }
     var personalityOpen by remember { mutableStateOf(false) }
+    var discardHistoryConfirm by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -324,8 +325,36 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     }
 
     val canInteract = !state.isBusy && !state.isGenerating
-    val canType = !state.isBusy && !state.isGenerating
+    val canType = !state.historyRecoveryRequired && !state.isBusy && !state.isGenerating
     val listState = rememberLazyListState()
+
+    if (discardHistoryConfirm) {
+        AlertDialog(
+            onDismissRequest = { discardHistoryConfirm = false },
+            title = { Text("Mulai percakapan baru?") },
+            text = {
+                Text(
+                    "Riwayat lama tidak bisa dibaca. Lumi akan menggantinya dengan riwayat kosong. " +
+                        "Pilih ini hanya jika kamu tidak ingin mencoba pemulihan lagi."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        discardHistoryConfirm = false
+                        viewModel.discardUnreadableHistoryAndStartNewChat()
+                    },
+                ) {
+                    Text("Ganti riwayat")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { discardHistoryConfirm = false }) {
+                    Text("Batal")
+                }
+            },
+        )
+    }
 
     // Track whether the user manually scrolled away from the bottom.
     val userScrolledUp = remember { mutableStateOf(false) }
@@ -400,8 +429,14 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         )
                     }
                     IconButton(
-                        onClick = { viewModel.startNewChat() },
-                        enabled = canInteract && state.isModelReady,
+                        onClick = {
+                            if (state.historyRecoveryRequired) {
+                                discardHistoryConfirm = true
+                            } else {
+                                viewModel.startNewChat()
+                            }
+                        },
+                        enabled = canInteract && (state.isModelReady || state.historyRecoveryRequired),
                         modifier = Modifier
                             .size(40.dp)
                             .background(Color.White.copy(alpha = 0.78f), CircleShape),
@@ -699,6 +734,51 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text("Muat ulang", fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (state.historyRecoveryRequired) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    color = Color(0xFFFFF3E0),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color(0xFFFFD59A)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "Riwayat chat belum bisa dibuka",
+                            color = Color(0xFF80521A),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                        )
+                        Text(
+                            "File lama tetap dipertahankan. Penyimpanan otomatis dijeda agar riwayat tidak tertimpa.",
+                            color = Color(0xFF80521A),
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { viewModel.retryChatHistoryRestore() },
+                                enabled = canInteract,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            ) {
+                                Text("Coba pulihkan", fontSize = 12.sp)
+                            }
+                            Button(
+                                onClick = { discardHistoryConfirm = true },
+                                enabled = canInteract,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            ) {
+                                Text("Chat baru", fontSize = 12.sp)
                             }
                         }
                     }
