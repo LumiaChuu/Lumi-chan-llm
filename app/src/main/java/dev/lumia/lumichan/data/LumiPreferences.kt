@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 
@@ -16,4 +17,8 @@ object LumiPrefKeys {
     val SYSTEM_PROMPT = stringPreferencesKey("system_prompt")
     val SYSTEM_PROMPT_VERSION = intPreferencesKey("system_prompt_version")
     val USE_CLOUD_API = booleanPreferencesKey("use_cloud_api")
+    val MOOD_EMOTION = stringPreferencesKey("mood_emotion")
+    val MOOD_INTENSITY = intPreferencesKey("mood_intensity")
+    val MOOD_REASON = stringPreferencesKey("mood_reason")
+    val MOOD_UPDATED_AT = longPreferencesKey("mood_updated_at")
 }

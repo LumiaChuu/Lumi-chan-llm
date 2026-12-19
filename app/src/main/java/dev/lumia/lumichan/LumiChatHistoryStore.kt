@@ -160,7 +160,7 @@ internal class LumiChatHistoryStore(context: Context) {
         const val MAX_MESSAGES = 80
         const val MAX_MESSAGE_CHARS = 4_000
         const val MAX_TOTAL_CHARS = 32_000
-        const val GREETING_PREFIX = "Hai! Aku Lumi-chan."
+        const val GREETING_PREFIX = "Hai! Aku Lumi-chan"
         val MAGIC = byteArrayOf(0x4c, 0x55, 0x4d, 0x49, 0x43, 0x48, 0x30, 0x31)
     }
 }

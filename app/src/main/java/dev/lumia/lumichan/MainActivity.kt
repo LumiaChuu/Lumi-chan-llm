@@ -1,6 +1,13 @@
 package dev.lumia.lumichan
 
+import android.Manifest
+import android.app.AlarmManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -9,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,12 +84,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lumia.lumichan.data.ModelEntry
@@ -151,8 +161,74 @@ private fun LumiTheme(content: @Composable () -> Unit) {
     )
 }
 
+private fun moodTint(mood: LumiMoodState): Color = when (mood.emotion) {
+    LumiEmotion.CALM -> Color(0xFFB79CFF)
+    LumiEmotion.HAPPY -> Color(0xFFFFC857)
+    LumiEmotion.EXCITED -> Color(0xFFFF8FBF)
+    LumiEmotion.PLAYFUL -> Color(0xFF6ED6C1)
+    LumiEmotion.SHY -> Color(0xFFFFA8C8)
+    LumiEmotion.AFFECTIONATE -> Color(0xFFFF6FAE)
+    LumiEmotion.CARING -> Color(0xFF8AB8FF)
+    LumiEmotion.SAD -> Color(0xFF9FA8DA)
+    LumiEmotion.WORRIED -> Color(0xFFFFB84D)
+    LumiEmotion.PROUD -> Color(0xFFFFD166)
+    LumiEmotion.POUT -> Color(0xFFFF8A80)
+}
+
+private fun moodIntensityLabel(intensity: Int): String = when {
+    intensity >= 75 -> "sangat kuat"
+    intensity >= 50 -> "kuat"
+    intensity >= 25 -> "terasa"
+    else -> "tipis"
+}
+
+private fun hasNotificationPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+
+private fun canScheduleExactAlarms(context: Context): Boolean {
+    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+    return alarmManager.canScheduleExactAlarms()
+}
+
+private fun openNotificationSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }.onFailure {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+}
+
+private fun openExactAlarmSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+        data = Uri.parse("package:${context.packageName}")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }.onFailure {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+}
+
 @Composable
-private fun LumiAvatar(size: Dp, modifier: Modifier = Modifier) {
+private fun LumiAvatar(
+    size: Dp,
+    modifier: Modifier = Modifier,
+    ringColor: Color = Color.White,
+) {
     Image(
         painter = painterResource(R.drawable.lumi_avatar),
         contentDescription = "Avatar Lumi-chan",
@@ -160,7 +236,7 @@ private fun LumiAvatar(size: Dp, modifier: Modifier = Modifier) {
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .border(2.dp, Color.White, CircleShape),
+            .border(2.dp, ringColor, CircleShape),
     )
 }
 
@@ -196,7 +272,22 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var settingsOpen by remember { mutableStateOf(false) }
     var modelsOpen by remember { mutableStateOf(false) }
     var memoriesOpen by remember { mutableStateOf(false) }
+    var remindersOpen by remember { mutableStateOf(false) }
     var cloudApiOpen by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    var notificationsGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationsGranted = granted
+    }
+    LaunchedEffect(state.reminders.size) {
+        notificationsGranted = hasNotificationPermission(context)
+        if (state.reminders.isNotEmpty() && !notificationsGranted) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importModel(uri)
@@ -208,7 +299,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     }
 
     val canInteract = !state.isBusy && !state.isGenerating
-    val canType = state.isModelReady && !state.isGenerating && !state.isBusy
+    val canType = !state.isBusy && !state.isGenerating
     val listState = rememberLazyListState()
 
     LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.text?.length) {
@@ -244,7 +335,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LumiAvatar(size = 46.dp)
+                    LumiAvatar(size = 46.dp, ringColor = moodTint(state.mood))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -254,7 +345,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                             fontSize = 19.sp,
                         )
                         Text(
-                            text = "Entitas Lumi · Local + Cloud",
+                            text = "Entitas Lumi · ${state.mood.emotion.emoji} ${state.mood.emotion.label}",
                             color = Color(0xFF8D6E9E),
                             fontSize = 10.sp,
                             maxLines = 1,
@@ -276,7 +367,9 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                     }
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     KawaiiChip("Model", enabled = !state.isGenerating, onClick = { modelsOpen = true })
@@ -284,6 +377,14 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         "Memori ${state.memories.size}",
                         enabled = !state.isGenerating,
                         onClick = { memoriesOpen = true },
+                    )
+                    KawaiiChip(
+                        "Pengingat ${state.reminders.size}",
+                        enabled = !state.isGenerating,
+                        onClick = {
+                            notificationsGranted = hasNotificationPermission(context)
+                            remindersOpen = true
+                        },
                     )
                     KawaiiChip("API", enabled = canInteract, onClick = { cloudApiOpen = true })
                     KawaiiChip("Pengaturan", enabled = canInteract, onClick = { settingsOpen = true })
@@ -324,7 +425,11 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         modifier = Modifier.weight(1f),
                         placeholder = {
                             Text(
-                                if (state.isModelReady) "Cerita atau ngobrol bareng Lumi…" else "Impor model dulu, yuk…",
+                                if (state.isModelReady) {
+                                    "Cerita atau perintah ke Lumi…"
+                                } else {
+                                    "Perintah Lumi: ingatkan, buka, alarm…"
+                                },
                                 fontSize = 13.sp,
                             )
                         },
@@ -345,11 +450,11 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         ),
                     )
                     FilledIconButton(
-                        enabled = if (state.isGenerating) true else input.isNotBlank() && state.isModelReady && !state.isBusy,
+                        enabled = if (state.isGenerating) true else input.isNotBlank() && !state.isBusy,
                         onClick = {
                             if (state.isGenerating) {
                                 viewModel.stopGeneration()
-                            } else if (input.isNotBlank() && state.isModelReady && !state.isBusy) {
+                            } else if (input.isNotBlank() && !state.isBusy) {
                                 viewModel.sendMessage(input)
                                 input = ""
                             }
@@ -419,7 +524,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        LumiAvatar(size = 36.dp)
+                        LumiAvatar(size = 36.dp, ringColor = moodTint(state.mood))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -435,6 +540,32 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                                 fontSize = 14.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Suasana hati Lumi",
+                            color = Muted,
+                            fontSize = 11.sp,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        val tint = moodTint(state.mood)
+                        Surface(
+                            color = tint.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, tint.copy(alpha = 0.55f)),
+                        ) {
+                            Text(
+                                text = "${state.mood.emotion.emoji} ${state.mood.emotion.label} · ${moodIntensityLabel(state.mood.intensity)}",
+                                color = AccentDeep,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
                     }
@@ -648,6 +779,23 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             onUseLocal = viewModel::selectLocalModel,
             onDelete = viewModel::deleteCloudApiConfig,
             onDismiss = { cloudApiOpen = false },
+        )
+    }
+
+    if (remindersOpen) {
+        RemindersDialog(
+            reminders = state.reminders,
+            notificationsGranted = notificationsGranted,
+            onDelete = viewModel::deleteReminder,
+            onRequestNotificationPermission = {
+                if (notificationsGranted) {
+                    notificationsGranted = hasNotificationPermission(context)
+                } else {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+            onOpenNotificationSettings = { openNotificationSettings(context) },
+            onDismiss = { remindersOpen = false },
         )
     }
 }
@@ -878,6 +1026,151 @@ private fun SettingsDialog(
 }
 
 @Composable
+private fun RemindersDialog(
+    reminders: List<LumiReminder>,
+    notificationsGranted: Boolean,
+    onDelete: (String) -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val exactAlarmGranted = remember { canScheduleExactAlarms(context) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = TextDark,
+        textContentColor = TextDark,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Pengingat Lumi ⏰", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (!notificationsGranted) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF1F6)),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, LumiBorder),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                "Izin notifikasi belum aktif",
+                                color = AccentDeep,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                            )
+                            Text(
+                                "Lumi butuh izin notifikasi agar pengingat benar-benar muncul di HP.",
+                                color = Muted,
+                                fontSize = 11.sp,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton(onClick = onRequestNotificationPermission) {
+                                    Text("Izinkan", color = AccentDeep)
+                                }
+                                TextButton(onClick = onOpenNotificationSettings) {
+                                    Text("Pengaturan", color = AccentDeep)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!exactAlarmGranted) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E9)),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, LumiBorder),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                "Alarm tepat belum diizinkan",
+                                color = AccentDeep,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                            )
+                            Text(
+                                "Tanpa izin ini pengingat tetap dijadwalkan, tetapi bisa sedikit terlambat saat HP sedang hemat baterai.",
+                                color = Muted,
+                                fontSize = 11.sp,
+                            )
+                            TextButton(onClick = { openExactAlarmSettings(context) }) {
+                                Text("Izinkan alarm tepat", color = AccentDeep)
+                            }
+                        }
+                    }
+                }
+                if (reminders.isEmpty()) {
+                    Text("Belum ada pengingat aktif.", color = TextDark, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                } else {
+                    reminders.forEach { reminder ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = PanelSoft),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, LumiBorder),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f).padding(start = 10.dp, top = 9.dp, bottom = 9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        formatReminderTime(reminder.triggerAtMillis),
+                                        color = AccentDeep,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        reminder.message,
+                                        color = TextDark,
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                                IconButton(onClick = { onDelete(reminder.id) }) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Hapus pengingat",
+                                        tint = Muted,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "Perintah cepat di obrolan:",
+                    color = AccentDeep,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "• ingatkan aku 10 menit lagi untuk minum obat\n" +
+                        "• ingatkan aku besok jam 7 pagi untuk bangun\n" +
+                        "• pasang alarm jam 6 pagi\n" +
+                        "• pasang timer 5 menit untuk masak\n" +
+                        "• buka WhatsApp / buka google.com\n" +
+                        "• telepon 0812… / kirim sms ke 0812… isi halo",
+                    color = Muted,
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup", color = AccentDeep) } },
+    )
+}
+
+@Composable
 private fun CloudApiDialog(
     state: ChatUiState,
     onSave: (CloudApiConfig) -> Unit,
@@ -895,10 +1188,16 @@ private fun CloudApiDialog(
     }
     var apiKey by remember { mutableStateOf("") }
     var expanded by remember { mutableStateOf(false) }
-    val blocked = state.isBusy || state.isGenerating
+    val blocked = state.isBusy || state.isGenerating || state.cloudApiSaving
+    val initialSaveTick = remember { state.cloudApiSaveTick }
+    LaunchedEffect(state.cloudApiSaveTick, state.cloudApiError) {
+        if (state.cloudApiSaveTick != initialSaveTick && state.cloudApiError == null) {
+            onDismiss()
+        }
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!state.cloudApiSaving) onDismiss() },
         containerColor = Panel,
         titleContentColor = TextDark,
         textContentColor = TextDark,
@@ -980,9 +1279,30 @@ private fun CloudApiDialog(
                 )
                 if (state.cloudConfigured) {
                     Text(
+                        "✓ API key tersimpan & terenkripsi di perangkat (tidak ditampilkan).",
+                        color = AccentDeep,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
                         "Tersimpan: ${state.cloudProvider.displayName} · ${state.cloudModel}" +
                             if (state.useCloudApi) " · sedang digunakan" else " · tidak aktif",
                         color = Muted,
+                        fontSize = 11.sp,
+                    )
+                }
+                if (state.cloudApiSaving) {
+                    Text(
+                        "Menyimpan & memverifikasi API key…",
+                        color = AccentDeep,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                state.cloudApiError?.let { error ->
+                    Text(
+                        error,
+                        color = Danger,
                         fontSize = 11.sp,
                     )
                 }
@@ -1018,16 +1338,20 @@ private fun CloudApiDialog(
                     model.isNotBlank() && baseUrl.startsWith("https://"),
                 onClick = {
                     onSave(CloudApiConfig(provider, baseUrl.trim(), model.trim(), apiKey.trim()))
-                    onDismiss()
                 },
-            ) { Text("Simpan & gunakan", color = AccentDeep) }
+            ) {
+                Text(
+                    if (state.cloudApiSaving) "Menyimpan…" else "Simpan & gunakan",
+                    color = if (blocked) Muted else AccentDeep,
+                )
+            }
         },
         dismissButton = {
             Row {
                 if (state.cloudConfigured) {
                     TextButton(enabled = !blocked, onClick = onDelete) { Text("Hapus API", color = Danger) }
                 }
-                TextButton(onClick = onDismiss) { Text("Tutup", color = Muted) }
+                TextButton(enabled = !state.cloudApiSaving, onClick = onDismiss) { Text("Tutup", color = Muted) }
             }
         },
     )

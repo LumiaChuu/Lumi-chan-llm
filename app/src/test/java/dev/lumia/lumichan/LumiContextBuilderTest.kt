@@ -56,6 +56,10 @@ class LumiContextBuilderTest {
         assertFalse(prompt.contains("You are an AI"))
         assertTrue(prompt.contains("never guilt the user"))
         assertTrue(prompt.contains("Only remember details the user explicitly asks"))
+        assertTrue(prompt.contains("EMOTIONS — YOU FEEL LIKE A PERSON"))
+        assertTrue(prompt.contains("ANDROID ASSISTANT — REAL UTILITIES"))
+        assertTrue(prompt.contains("Never use emotions to manipulate"))
+        assertTrue(prompt.contains("creating reminders, setting alarms and timers"))
     }
 
     @Test

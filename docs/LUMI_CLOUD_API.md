@@ -14,8 +14,12 @@ Model IDs and base URLs are editable in the **API** dialog. Defaults can change 
 ## Configuration and storage
 
 - The profile (provider, base URL, model, API key) is encrypted with AES-256-GCM using an Android Keystore key and stored in app-private SharedPreferences (`lumi_cloud_api_secure`).
+- A second recovery copy encrypted with a random app-private AES-256-GCM key is stored alongside the Keystore copy. It is used only if the Keystore copy cannot be decrypted (for example after key invalidation across updates/backups). The recovery key lives in the same app-private preferences; this keeps API access working while remaining protected by Android app sandboxing, but it is weaker than Keystore-only protection against a compromised/rooted device.
+- Saves use synchronous `commit()`, then read back and compare the stored profile before success is reported. Any storage/Keystore failure is displayed inside the **API** dialog and in the status bar instead of failing silently.
+- The **API** dialog keeps open while saving, disables controls during verification, shows the real error if saving fails, and displays "API key tersimpan & terenkripsi" when a key is loaded after relaunch.
 - API keys are never placed in UI state, logs, or diagnostics.
 - `CloudApiConfig.toString()` redacts the key.
+- The key is never displayed again after saving; leave the field blank to reuse the stored key when the provider is unchanged.
 - Endpoints must use HTTPS, have a valid host, and must not contain credentials, query strings, or fragments.
 - Saving a config with a blank key field reuses the stored key only when the provider is unchanged.
 

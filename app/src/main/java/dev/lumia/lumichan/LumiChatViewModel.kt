@@ -52,7 +52,12 @@ data class ChatUiState(
     val messages: List<ChatMessage> = listOf(greetingMessage()),
     val models: List<ModelEntry> = emptyList(),
     val memories: List<LumiMemory> = emptyList(),
+    val mood: LumiMoodState = LumiMoodState(),
+    val reminders: List<LumiReminder> = emptyList(),
     val cloudConfigured: Boolean = false,
+    val cloudApiSaving: Boolean = false,
+    val cloudApiError: String? = null,
+    val cloudApiSaveTick: Int = 0,
     val useCloudApi: Boolean = false,
     val cloudProvider: CloudApiProvider = CloudApiProvider.OPENAI,
     val cloudModel: String = CloudApiProvider.OPENAI.defaultModel,
@@ -89,6 +94,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private val memoryStore = LumiMemoryStore(appContext)
     private val chatHistoryStore = LumiChatHistoryStore(appContext)
     private val cloudApiKeyStore = CloudApiKeyStore(appContext)
+    private val reminderStore = LumiReminderStore(appContext)
+    private val androidAssistant = LumiAndroidAssistant(appContext)
     private var cloudConfig: CloudApiConfig? = null
     private var cloudEngine: CloudLlmEngine? = null
     private var savedMemories: List<LumiMemory> = emptyList()
@@ -130,8 +137,29 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     fun sendMessage(text: String) {
         val prompt = text.trim()
         val snapshot = _uiState.value
+        if (prompt.isEmpty() || snapshot.isGenerating || snapshot.isBusy) return
+
+        val now = System.currentTimeMillis()
+        val nextMood = LumiEmotionEngine.analyze(prompt, snapshot.mood, now)
+        _uiState.update { it.copy(mood = nextMood) }
+        viewModelScope.launch { persistMood(nextMood) }
+
+        val command = LumiCommandParser.parse(prompt, now)
+        if (command != null) {
+            handleCommand(prompt, command)
+            return
+        }
+
         val engine: LocalLlmEngine? = if (snapshot.useCloudApi) cloudEngine else runtime
-        if (prompt.isEmpty() || engine == null || !snapshot.isModelReady || snapshot.isGenerating || snapshot.isBusy) return
+        if (engine == null || !snapshot.isModelReady) {
+            appendLocalMessages(
+                userText = prompt,
+                assistantText = "Aku belum bisa mengobrol karena belum ada model yang siap~ Impor model GGUF atau sambungkan Cloud API dulu, ya. Tapi perintah pengingat, alarm, timer, membuka aplikasi, pengaturan, dan tautan tetap bisa kamu pakai, kok! ♡",
+                status = "Belum ada model · utilitas Lumi tetap aktif",
+                statusIsError = false,
+            )
+            return
+        }
 
         val previousMessages = snapshot.messages
         val userMessage = ChatMessage(id = UUID.randomUUID().toString(), text = prompt, fromUser = true)
@@ -160,6 +188,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 val memoryContextPrompt = LumiContextBuilder.buildUserPrompt(
                     prompt,
                     memoryStore.relevant(savedMemories, prompt),
+                    nextMood,
                 )
                 val contextualPrompt = when {
                     snapshot.useCloudApi ->
@@ -213,6 +242,110 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 val currentJob = coroutineContext[Job]
                 if (generationJob === currentJob) generationJob = null
                 _uiState.update { it.copy(isGenerating = false) }
+            }
+        }
+    }
+
+    private fun appendLocalMessages(
+        userText: String,
+        assistantText: String,
+        status: String,
+        statusIsError: Boolean,
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                messages = state.messages +
+                    ChatMessage(UUID.randomUUID().toString(), userText, fromUser = true) +
+                    ChatMessage(UUID.randomUUID().toString(), assistantText, fromUser = false),
+                status = status,
+                statusIsError = statusIsError,
+            )
+        }
+        viewModelScope.launch { saveChatHistory() }
+    }
+
+    private fun handleCommand(prompt: String, command: LumiCommand) {
+        val now = System.currentTimeMillis()
+        var reply = ""
+        var status = ""
+        var statusIsError = false
+        var reminders = _uiState.value.reminders
+        when (command) {
+            is LumiCommand.Reminder -> {
+                val reminder = LumiReminder(
+                    id = UUID.randomUUID().toString(),
+                    message = command.message,
+                    triggerAtMillis = command.triggerAtMillis,
+                    createdAtMillis = now,
+                )
+                try {
+                    reminders = reminderStore.add(reminder)
+                    try {
+                        LumiReminderScheduler.schedule(appContext, reminder)
+                    } catch (scheduleError: Exception) {
+                        runCatching { reminderStore.remove(reminder.id) }
+                        throw scheduleError
+                    }
+                    LumiDiagnostics.record(appContext, "Reminder scheduled")
+                    val whenText = formatReminderTime(reminder.triggerAtMillis)
+                    reply = "Siap! Aku akan mengingatkanmu pada $whenText tentang \"${reminder.message}\". Jangan lupa ya~ 💕"
+                    status = "Pengingat Lumi disimpan · $whenText"
+                } catch (e: Exception) {
+                    reminders = runCatching { reminderStore.loadAll() }.getOrDefault(reminders)
+                    LumiDiagnostics.record(appContext, "Reminder schedule failed", error = e)
+                    reply = "Yabai, pengingatnya belum berhasil aku simpan karena kendala penyimpanan atau izin alarm. Coba lagi sebentar, ya~ 🥺"
+                    status = "Gagal menyimpan pengingat"
+                    statusIsError = true
+                }
+            }
+            is LumiCommand.ReminderClarification -> {
+                reply = command.question
+                status = "Lumi butuh waktu pengingat"
+            }
+            else -> {
+                val result = androidAssistant.execute(command)
+                if (result == null) {
+                    reply = "Aku belum bisa menjalankan perintah itu sekarang, maaf ya~ 🥺"
+                    status = "Aksi Lumi belum didukung"
+                    statusIsError = true
+                } else {
+                    reply = result.message
+                    status = if (result.ok) "Aksi Lumi selesai" else "Aksi Lumi belum berhasil"
+                    statusIsError = !result.ok
+                }
+            }
+        }
+        _uiState.update { state ->
+            state.copy(
+                messages = state.messages +
+                    ChatMessage(UUID.randomUUID().toString(), prompt, fromUser = true) +
+                    ChatMessage(UUID.randomUUID().toString(), reply, fromUser = false),
+                reminders = reminders,
+                status = status,
+                statusIsError = statusIsError,
+            )
+        }
+        viewModelScope.launch { saveChatHistory() }
+    }
+
+    fun deleteReminder(id: String) {
+        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        viewModelScope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    LumiReminderScheduler.cancel(appContext, id)
+                    reminderStore.remove(id)
+                }
+                _uiState.update {
+                    it.copy(reminders = updated, status = "Pengingat dihapus", statusIsError = false)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Reminder delete failed", error = e)
+                _uiState.update {
+                    it.copy(status = "Gagal menghapus pengingat", statusIsError = true)
+                }
             }
         }
     }
@@ -299,7 +432,16 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun saveCloudApiConfig(config: CloudApiConfig) {
-        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        val snapshot = _uiState.value
+        if (snapshot.isBusy || snapshot.isGenerating || snapshot.cloudApiSaving) return
+        _uiState.update {
+            it.copy(
+                cloudApiSaving = true,
+                cloudApiError = null,
+                status = "Menyimpan & memverifikasi API key…",
+                statusIsError = false,
+            )
+        }
         viewModelScope.launch {
             try {
                 val effectiveConfig = if (config.apiKey.isBlank()) {
@@ -311,46 +453,89 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 } else {
                     config
                 }
-                effectiveConfig.validate()
-                withContext(Dispatchers.IO) { cloudApiKeyStore.save(effectiveConfig) }
-                cloudConfig = effectiveConfig
-                cloudEngine = CloudLlmEngine(effectiveConfig, _uiState.value.systemPrompt)
+                val normalized = effectiveConfig.normalized()
+                normalized.validate()
+                withContext(Dispatchers.IO) {
+                    cloudApiKeyStore.save(normalized)
+                    val readBack = cloudApiKeyStore.load()
+                    check(readBack == normalized) { "API key gagal dibaca ulang setelah disimpan." }
+                }
+                cloudConfig = normalized
+                cloudEngine = CloudLlmEngine(normalized, _uiState.value.systemPrompt)
                 appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
+                LumiDiagnostics.record(appContext, "Cloud API configuration saved")
                 _uiState.update {
                     it.copy(
                         cloudConfigured = true,
+                        cloudApiSaving = false,
+                        cloudApiError = null,
+                        cloudApiSaveTick = it.cloudApiSaveTick + 1,
                         useCloudApi = true,
-                        cloudProvider = effectiveConfig.provider,
-                        cloudModel = effectiveConfig.model,
-                        cloudBaseUrl = effectiveConfig.baseUrl,
+                        cloudProvider = normalized.provider,
+                        cloudModel = normalized.model,
+                        cloudBaseUrl = normalized.baseUrl,
+                        isModelReady = true,
+                        modelName = normalized.model,
+                        status = "Lumi aktif · cloud ${normalized.provider.displayName} · API key tersimpan & terverifikasi ✓",
+                        statusIsError = false,
+                    )
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(cloudApiSaving = false) }
+                throw e
+            } catch (e: Exception) {
+                val message = e.message ?: "Gagal menyimpan konfigurasi API"
+                LumiDiagnostics.record(appContext, "Cloud API configuration failed", error = e)
+                _uiState.update {
+                    it.copy(
+                        cloudApiSaving = false,
+                        cloudApiError = message,
+                        status = message,
+                        statusIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectCloudApi() {
+        val snapshot = _uiState.value
+        if (snapshot.isBusy || snapshot.isGenerating || snapshot.cloudApiSaving) return
+        val config = cloudConfig
+        if (config == null) {
+            _uiState.update {
+                it.copy(
+                    cloudApiError = "Belum ada API key tersimpan untuk provider cloud.",
+                    status = "API key belum tersimpan · buka menu API",
+                    statusIsError = true,
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
+                _uiState.update {
+                    it.copy(
+                        useCloudApi = true,
+                        cloudApiError = null,
                         isModelReady = true,
                         modelName = config.model,
-                        status = "Lumi aktif · cloud ${effectiveConfig.provider.displayName}",
+                        status = "Lumi aktif · cloud ${config.provider.displayName} · API key tersimpan ✓",
                         statusIsError = false,
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                LumiDiagnostics.record(appContext, "Cloud API configuration failed")
-                _uiState.update { it.copy(status = e.message ?: "Gagal menyimpan konfigurasi API", statusIsError = true) }
-            }
-        }
-    }
-
-    fun selectCloudApi() {
-        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
-        val config = cloudConfig ?: return
-        viewModelScope.launch {
-            appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
-            _uiState.update {
-                it.copy(
-                    useCloudApi = true,
-                    isModelReady = true,
-                    modelName = config.model,
-                    status = "Lumi aktif · cloud ${config.provider.displayName}",
-                    statusIsError = false,
-                )
+                LumiDiagnostics.record(appContext, "Cloud API switch failed", error = e)
+                _uiState.update {
+                    it.copy(
+                        cloudApiError = e.message ?: "Gagal beralih ke Cloud API",
+                        status = "Gagal beralih ke Cloud API",
+                        statusIsError = true,
+                    )
+                }
             }
         }
     }
@@ -457,17 +642,37 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun deleteCloudApiConfig() {
-        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        if (_uiState.value.isBusy || _uiState.value.isGenerating || _uiState.value.cloudApiSaving) return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { cloudApiKeyStore.clear() }
+            try {
+                withContext(Dispatchers.IO) { cloudApiKeyStore.clear() }
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Cloud API delete failed", error = e)
+                _uiState.update {
+                    it.copy(
+                        cloudApiError = e.message ?: "Gagal menghapus API key",
+                        status = "Gagal menghapus API key",
+                        statusIsError = true,
+                    )
+                }
+                return@launch
+            }
             cloudConfig = null
             cloudEngine = null
-            appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+            try {
+                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Clearing the encrypted key is what matters; mode preference is best effort.
+            }
             val localPath = _uiState.value.activeModelPath?.takeIf { storage.exists(it) && runtime != null }
             if (localPath == null) {
                 _uiState.update {
                     it.copy(
                         cloudConfigured = false,
+                        cloudApiError = null,
+                        cloudApiSaving = false,
                         useCloudApi = false,
                         isModelReady = false,
                         modelName = null,
@@ -480,6 +685,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             _uiState.update {
                 it.copy(
                     cloudConfigured = false,
+                    cloudApiError = null,
+                    cloudApiSaving = false,
                     useCloudApi = false,
                     isBusy = true,
                     status = "API dihapus · memuat ulang model lokal…",
@@ -960,13 +1167,40 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             .onFailure { LumiDiagnostics.record(appContext, "Chat history load failed", error = it) }
             .getOrDefault(emptyList())
         restoreHistoryOnNextPrompt = restoredMessages.any { it.fromUser }
+        val nowMillis = System.currentTimeMillis()
+        val loadedReminders = runCatching { reminderStore.loadAll() }
+            .onFailure { LumiDiagnostics.record(appContext, "Reminder load failed", error = it) }
+            .getOrDefault(emptyList())
+        val restoredReminders = loadedReminders.filter { it.triggerAtMillis > nowMillis }
+        if (restoredReminders.size != loadedReminders.size) {
+            runCatching { reminderStore.saveAll(restoredReminders) }
+                .onFailure { LumiDiagnostics.record(appContext, "Stale reminder cleanup failed", error = it) }
+        }
+        restoredReminders.forEach { reminder ->
+            runCatching { LumiReminderScheduler.schedule(appContext, reminder) }
+                .onFailure { LumiDiagnostics.record(appContext, "Reminder reschedule failed", error = it) }
+        }
         _uiState.update {
             it.copy(
                 memories = savedMemories,
                 messages = restoredMessages.ifEmpty { listOf(greetingMessage()) },
+                reminders = restoredReminders,
             )
         }
         val prefs = readPrefs()
+        val restoredMood = LumiEmotionEngine.restore(
+            emotionName = prefs?.get(LumiPrefKeys.MOOD_EMOTION),
+            intensity = prefs?.get(LumiPrefKeys.MOOD_INTENSITY),
+            reason = prefs?.get(LumiPrefKeys.MOOD_REASON),
+            updatedAtMillis = prefs?.get(LumiPrefKeys.MOOD_UPDATED_AT),
+            nowMillis = System.currentTimeMillis(),
+        )
+        _uiState.update { it.copy(mood = restoredMood) }
+        if (prefs?.get(LumiPrefKeys.MOOD_EMOTION) != restoredMood.emotion.name ||
+            prefs?.get(LumiPrefKeys.MOOD_UPDATED_AT) != restoredMood.updatedAtMillis
+        ) {
+            persistMood(restoredMood)
+        }
         val storedPrompt = prefs?.get(LumiPrefKeys.SYSTEM_PROMPT)
             ?.takeIf { it.isNotBlank() }
         val savedPrompt = when {
@@ -989,6 +1223,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 cloudConfigured = cloudConfig != null,
+                cloudApiSaving = false,
+                cloudApiError = null,
                 useCloudApi = useCloud,
                 cloudProvider = cloudConfig?.provider ?: CloudApiProvider.OPENAI,
                 cloudModel = cloudConfig?.model ?: CloudApiProvider.OPENAI.defaultModel,
@@ -1005,7 +1241,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     models = models,
                     activeModelPath = savedPath,
                     modelName = cloudConfig?.model,
-                    status = "Cloud aktif · ${cloudConfig?.provider?.displayName}",
+                    status = "Lumi aktif · cloud ${cloudConfig?.provider?.displayName} · API key tersimpan ✓",
                     statusIsError = false,
                 )
             }
@@ -1268,6 +1504,21 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             throw e
         } catch (_: Exception) {
             // Preference persistence is best effort; it must never break chat.
+        }
+    }
+
+    private suspend fun persistMood(mood: LumiMoodState) {
+        try {
+            appContext.lumiDataStore.edit { prefs ->
+                prefs[LumiPrefKeys.MOOD_EMOTION] = mood.emotion.name
+                prefs[LumiPrefKeys.MOOD_INTENSITY] = mood.intensity
+                prefs[LumiPrefKeys.MOOD_REASON] = mood.reason.take(160)
+                prefs[LumiPrefKeys.MOOD_UPDATED_AT] = mood.updatedAtMillis
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Mood persistence is best effort; it must never break chat.
         }
     }
 

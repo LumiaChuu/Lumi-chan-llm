@@ -6,61 +6,144 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONObject
 import java.security.KeyStore
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
-/** AES-256-GCM encrypted API profile storage backed by an Android Keystore key. */
+/**
+ * AES-256-GCM encrypted API profile storage.
+ *
+ * Primary copy is protected by an Android Keystore key. A second app-key
+ * encrypted copy is always stored as a recovery path for devices where the
+ * Keystore key becomes unusable across updates/reboots. Saves are read back
+ * immediately so a silent persistence failure is surfaced to the user.
+ */
 internal class CloudApiKeyStore(context: Context) {
-    private val preferences = context.applicationContext.getSharedPreferences(STORE_NAME, Context.MODE_PRIVATE)
+    private val preferences = context.applicationContext
+        .getSharedPreferences(STORE_NAME, Context.MODE_PRIVATE)
 
     @Synchronized
     fun save(config: CloudApiConfig) {
-        config.validate()
+        val normalized = config.normalized()
+        normalized.validate()
         val payload = JSONObject()
-            .put("provider", config.provider.name)
-            .put("baseUrl", config.baseUrl.trim())
-            .put("model", config.model.trim())
-            .put("apiKey", config.apiKey)
+            .put("provider", normalized.provider.name)
+            .put("baseUrl", normalized.baseUrl)
+            .put("model", normalized.model)
+            .put("apiKey", normalized.apiKey)
             .toString()
             .toByteArray(Charsets.UTF_8)
 
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        val encrypted = cipher.doFinal(payload)
-        val packed = cipher.iv + encrypted
-        check(preferences.edit().putString(ENCRYPTED_PROFILE, Base64.encodeToString(packed, Base64.NO_WRAP)).commit()) {
-            "Profil API tidak dapat disimpan."
+        val fallback = encryptWithFallbackKey(payload)
+        var primary: String? = null
+        var primaryFailure: Throwable? = null
+        try {
+            primary = encryptWithKeystore(payload)
+        } catch (error: Exception) {
+            primaryFailure = error
+        }
+
+        val editor = preferences.edit()
+        if (primary != null) editor.putString(ENCRYPTED_PROFILE, primary)
+        else editor.remove(ENCRYPTED_PROFILE)
+        editor.putString(FALLBACK_PROFILE, fallback)
+        check(editor.commit()) { "Profil API tidak dapat disimpan." }
+
+        val verified = load()
+        check(verified == normalized) {
+            val detail = primaryFailure?.let { " (${it.javaClass.simpleName})" }.orEmpty()
+            "Profil API gagal diverifikasi setelah disimpan$detail."
         }
     }
 
     @Synchronized
     fun load(): CloudApiConfig? {
-        val encoded = preferences.getString(ENCRYPTED_PROFILE, null) ?: return null
-        return try {
-            val packed = Base64.decode(encoded, Base64.NO_WRAP)
-            require(packed.size > GCM_IV_BYTES + GCM_TAG_BYTES / 8) { "Encrypted API profile is invalid." }
-            val iv = packed.copyOfRange(0, GCM_IV_BYTES)
-            val ciphertext = packed.copyOfRange(GCM_IV_BYTES, packed.size)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BYTES, iv))
-            val json = JSONObject(String(cipher.doFinal(ciphertext), Charsets.UTF_8))
-            CloudApiConfig(
-                provider = CloudApiProvider.fromId(json.getString("provider")),
-                baseUrl = json.getString("baseUrl"),
-                model = json.getString("model"),
-                apiKey = json.getString("apiKey"),
-            ).also { it.validate() }
-        } catch (_: Exception) {
-            // Never expose ciphertext, key material, or credentials in diagnostics.
-            null
+        val primaryEncoded = preferences.getString(ENCRYPTED_PROFILE, null)
+        if (primaryEncoded != null) {
+            val primary = runCatching {
+                parseConfig(decryptWithKeystore(primaryEncoded))
+            }.getOrNull()
+            if (primary != null) return primary
         }
+        val fallbackEncoded = preferences.getString(FALLBACK_PROFILE, null) ?: return null
+        return runCatching {
+            parseConfig(decryptWithFallbackKey(fallbackEncoded))
+        }.getOrNull()
     }
 
     @Synchronized
     fun clear() {
-        preferences.edit().remove(ENCRYPTED_PROFILE).commit()
+        preferences.edit()
+            .remove(ENCRYPTED_PROFILE)
+            .remove(FALLBACK_PROFILE)
+            .remove(FALLBACK_KEY)
+            .commit()
+    }
+
+    private fun parseConfig(bytes: ByteArray): CloudApiConfig? = try {
+        val json = JSONObject(String(bytes, Charsets.UTF_8))
+        CloudApiConfig(
+            provider = CloudApiProvider.fromId(json.getString("provider")),
+            baseUrl = json.getString("baseUrl"),
+            model = json.getString("model"),
+            apiKey = json.getString("apiKey"),
+        ).normalized().also { it.validate() }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun encryptWithKeystore(payload: ByteArray): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val encrypted = cipher.doFinal(payload)
+        return Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
+    }
+
+    private fun decryptWithKeystore(encoded: String): ByteArray {
+        val packed = Base64.decode(encoded, Base64.NO_WRAP)
+        require(packed.size > GCM_IV_BYTES + GCM_TAG_BYTES / 8) { "Encrypted API profile is invalid." }
+        val iv = packed.copyOfRange(0, GCM_IV_BYTES)
+        val ciphertext = packed.copyOfRange(GCM_IV_BYTES, packed.size)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        return cipher.doFinal(ciphertext)
+    }
+
+    private fun encryptWithFallbackKey(payload: ByteArray): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateFallbackKey())
+        val encrypted = cipher.doFinal(payload)
+        return Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
+    }
+
+    private fun decryptWithFallbackKey(encoded: String): ByteArray {
+        val packed = Base64.decode(encoded, Base64.NO_WRAP)
+        require(packed.size > GCM_IV_BYTES + GCM_TAG_BITS / 8) { "Fallback API profile is invalid." }
+        val iv = packed.copyOfRange(0, GCM_IV_BYTES)
+        val ciphertext = packed.copyOfRange(GCM_IV_BYTES, packed.size)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateFallbackKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        return cipher.doFinal(ciphertext)
+    }
+
+    private fun getOrCreateFallbackKey(): SecretKey {
+        val stored = preferences.getString(FALLBACK_KEY, null)
+        if (stored != null) {
+            val bytes = runCatching { Base64.decode(stored, Base64.NO_WRAP) }.getOrNull()
+            if (bytes != null && bytes.size == FALLBACK_KEY_BYTES) {
+                return SecretKeySpec(bytes, "AES")
+            }
+        }
+        val bytes = ByteArray(FALLBACK_KEY_BYTES).also { SecureRandom().nextBytes(it) }
+        check(
+            preferences.edit()
+                .putString(FALLBACK_KEY, Base64.encodeToString(bytes, Base64.NO_WRAP))
+                .commit()
+        ) { "Kunci cadangan profil API tidak dapat disimpan." }
+        return SecretKeySpec(bytes, "AES")
     }
 
     private fun getOrCreateKey(): SecretKey {
@@ -85,10 +168,14 @@ internal class CloudApiKeyStore(context: Context) {
     private companion object {
         const val STORE_NAME = "lumi_cloud_api_secure"
         const val ENCRYPTED_PROFILE = "encrypted_profile_v1"
+        const val FALLBACK_PROFILE = "encrypted_profile_fallback_v1"
+        const val FALLBACK_KEY = "fallback_key_v1"
         const val KEY_ALIAS = "lumi_cloud_api_aes_v1"
         const val ANDROID_KEY_STORE = "AndroidKeyStore"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_IV_BYTES = 12
         const val GCM_TAG_BYTES = 128
+        const val GCM_TAG_BITS = 128
+        const val FALLBACK_KEY_BYTES = 32
     }
 }

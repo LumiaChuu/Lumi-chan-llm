@@ -1,6 +1,7 @@
 package dev.lumia.lumichan
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -28,6 +29,24 @@ class CloudApiConfigTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             CloudApiConfig(CloudApiProvider.OPENAI, CloudApiProvider.OPENAI.defaultBaseUrl, "model", "").validate()
+        }
+    }
+
+    @Test
+    fun normalizesProfileFieldsAndRedactsKeyFromToString() {
+        val config = CloudApiConfig(
+            CloudApiProvider.OPENAI,
+            " https://api.openai.com/v1/ ",
+            " gpt-4o-mini ",
+            " sk-secret-value ",
+        ).normalized()
+        assertEquals("https://api.openai.com/v1", config.baseUrl)
+        assertEquals("gpt-4o-mini", config.model)
+        assertEquals("sk-secret-value", config.apiKey)
+        assertFalse(config.toString().contains("sk-secret-value"))
+        assertEquals("https://api.openai.com/v1/chat/completions", config.chatCompletionsUrl())
+        assertThrows(IllegalArgumentException::class.java) {
+            config.copy(apiKey = "").validate()
         }
     }
 }

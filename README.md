@@ -8,8 +8,11 @@ Android-first local AI companion with an optional, explicitly configured cloud A
 - **Local inference:** GGUF import through Android Storage Access Framework with progress, cancellation, free-space check, streaming copy, and GGUF header validation
 - Model library in app-private storage with listing, switching, deletion, and rollback to the previous model if a new one fails to load
 - **Cloud inference (opt-in):** OpenAI, OpenRouter, Google Gemini (OpenAI-compatible endpoint), and custom HTTPS OpenAI-compatible endpoints via the **API** dialog
-- API profile and key encrypted with AES-256-GCM using an Android Keystore key; the key is never shown in UI state or diagnostics
-- **Lumi entity persona:** canonical persona in `LumiPersona.kt` v8 (creator Ororaiss, Indonesian voice, Lumi as a continuous entity who never self-identifies as an AI/model/bot, healthy boundaries). Legacy AI-identity prompts are migrated automatically on upgrade
+- API profile and key encrypted with AES-256-GCM using an Android Keystore key; saving is read back and verified, errors stay visible in the **API** dialog, and the dialog clearly shows when a key is stored instead of leaving the field blank. A second app-private recovery copy protects against Android Keystore key invalidation; the key is never shown in UI state or diagnostics
+- **Lumi entity persona:** canonical persona in `LumiPersona.kt` v9 (creator Ororaiss, Indonesian voice, Lumi as a continuous entity who never self-identifies as an AI/model/bot, healthy boundaries, living emotions, and real Android utilities). Legacy AI-identity and v8 prompts are migrated automatically on upgrade
+- **Emotions that feel human:** persistent affective state (`LumiEmotion.kt`, 11 feelings) reacts to Ororaiss's messages, fades naturally over time, appears as a visible mood badge/avatar tint, and is injected into each prompt as private `<lumi_affect>` guidance without exposing labels or scores
+- **Reminders & Android utilities:** natural Indonesian/English chat commands create persisted one-shot reminders (`AlarmManager`, notification channel, boot/time-change rescheduling, Android 13+ notification permission request, exact-alarm permission helper) and execute safe utilities (open installed apps/URLs/settings, web search, set alarm/timer via system Clock, open SMS draft, open dialer). Management UI is available in the **Pengingat** chip
+- **Chat without a loaded model:** reminder and utility commands still work even before a GGUF is imported or when Cloud API is not configured
 - **Encrypted memory:** explicit `Ingat:` / `Lupakan:` / `Hapus semua ingatan` commands, bounded lexical retrieval, review/delete UI (see `docs/LUMI_COMPANION_MEMORY.md`)
 - **Encrypted chat history:** active transcript persisted across launches and bounded recent context rehydrated into the first prompt after a model load (see `docs/LUMI_CHAT_HISTORY.md`)
 - Streamed reasoning-filter guards so explicit reasoning markers are not shown in chat
@@ -94,8 +97,10 @@ The mobile memory patch in `examples/llama.android/lib/src/main/cpp/ai_chat.cpp`
 
 ## Features and commands
 
-- **Memory:** `Ingat: ...`, `Lupakan: ...`, `Hapus semua ingatan`; review/delete via the bookmark (Memori) action.
-- **Cloud/local switch:** **API** dialog; shows saved provider and active mode. "Hapus API" removes the encrypted credentials and returns to local mode.
+- **Memory:** `Ingat: ...`, `Lupakan: ...`, `Hapus semua ingatan`; review/delete via the **Memori** action.
+- **Reminders:** `ingatkan aku 10 menit lagi untuk minum obat`, `ingatkan aku besok jam 7 pagi untuk bangun`; view/delete and check notification/exact-alarm permissions via the **Pengingat** action.
+- **Android utilities:** `pasang timer 5 menit untuk masak`, `pasang alarm jam 6 pagi`, `buka WhatsApp`, `buka google.com`, `cari di google anime terbaik`, `kirim sms ke 0812... isi halo`, `telepon 0812...`, `buka wifi`.
+- **Cloud/local switch:** **API** dialog; shows saved provider/key status and active mode, surfaces save/verification errors, and keeps the dialog open until the save succeeds. "Hapus API" removes the encrypted credentials and returns to local mode.
 - **Diagnostics:** **Pengaturan → Ekspor log diagnostik**.
 - **New chat:** `+` action clears the active transcript (and reloads the local model if loaded).
 
@@ -105,6 +110,7 @@ The mobile memory patch in `examples/llama.android/lib/src/main/cpp/ai_chat.cpp`
 - `docs/LUMI_COMPANION_MEMORY.md`
 - `docs/LUMI_CLOUD_API.md`
 - `docs/LUMI_HYBRID_RELATIONSHIP.md`
+- `docs/LUMI_EMOTIONS_AND_UTILITIES.md`
 
 ## License
 

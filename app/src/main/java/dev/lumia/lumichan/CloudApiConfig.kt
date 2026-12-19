@@ -40,6 +40,12 @@ data class CloudApiConfig(
     override fun toString(): String =
         "CloudApiConfig(provider=$provider, baseUrl=$baseUrl, model=$model, apiKey=[REDACTED])"
 
+    fun normalized(): CloudApiConfig = copy(
+        baseUrl = baseUrl.trim().trimEnd('/'),
+        model = model.trim(),
+        apiKey = apiKey.trim(),
+    )
+
     fun chatCompletionsUrl(): String {
         validate()
         val base = baseUrl.trim().trimEnd('/')
