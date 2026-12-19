@@ -33,11 +33,11 @@
 - [ ] Commit policy and test.
 
 ### Task 2: ViewModel recovery lifecycle
-**Files:** Modify LumiChatViewModel.kt; extend ChatHistoryRecoveryPolicyTest.kt.
+**Files:** Modify LumiChatViewModel.kt and LumiChatHistoryStore.kt; create ChatHistoryRecordValidator.kt; extend ChatHistoryRecoveryPolicyTest.kt and create ChatHistoryRecordValidatorTest.kt.
 **Interfaces:** Add historyRecoveryRequired: Boolean and historyRecoveryError: String? to ChatUiState; add retryChatHistoryRestore() and discardUnreadableHistoryAndStartNewChat(); change clearChatHistory(explicitUserReset: Boolean = false): Boolean.
-- [ ] Add tests for all write-permission combinations used by ViewModel callers.
+- [ ] Add tests for all write-permission combinations and strict persisted-record validation (string ID, nonblank text, boolean sender flag).
 - [ ] Verify tests fail before implementation.
-- [ ] Change initialization so only load exceptions set recovery-required; missing-file behavior stays unchanged.
+- [ ] Change initialization so only load exceptions set recovery-required; missing-file behavior stays unchanged. Reject malformed JSON records rather than silently skipping them.
 - [ ] Guard saveChatHistory() and implicit clearChatHistory(); re-check inside mutex before writing.
 - [ ] Implement retry; clear recovery state only after successful load.
 - [ ] Implement explicit reset; delegate to existing startNewChat() only after empty history is saved successfully.

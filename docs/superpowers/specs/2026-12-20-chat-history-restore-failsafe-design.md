@@ -6,7 +6,7 @@ LumiChatViewModel.initialize() currently converts every chatHistoryStore.load() 
 ## Approved behavior
 1. A missing history file remains a normal first-launch state and shows the greeting.
 2. A successfully decoded file restores the transcript as before.
-3. A load/decryption/format failure sets an explicit recovery-required state. Keep the original encrypted file untouched; do not silently reset, autosave, clear, or replace it.
+3. A load/decryption/format failure, including malformed individual message records, sets an explicit recovery-required state. Invalid records must not be silently skipped. Keep the original encrypted file untouched; do not silently reset, autosave, clear, or replace it.
 4. Provide retry. Success restores the transcript; failure keeps recovery-required state and preserves the file.
 5. Provide a clearly destructive, explicit “start new chat” action. Only after the user taps it may Lumi replace unreadable history and proceed with the existing new-chat runtime reset.
 6. Existing automatic history clears (for example model lifecycle changes) must not bypass the recovery guard.

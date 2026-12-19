@@ -61,18 +61,20 @@ internal class LumiChatHistoryStore(context: Context) {
             val array = JSONArray(plain.toString(Charsets.UTF_8))
             return buildList {
                 for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    val id = item.optString("id")
-                    val text = item.optString("text")
-                    if (id.isNotBlank() && text.isNotBlank()) {
-                        add(
-                            ChatMessage(
-                                id = id,
-                                text = text.take(MAX_MESSAGE_CHARS),
-                                fromUser = item.optBoolean("fromUser"),
-                            ),
-                        )
-                    }
+                    val item = array.optJSONObject(index)
+                        ?: throw IOException("Rekaman riwayat chat ke-$index tidak valid.")
+                    val record = ChatHistoryRecordValidator.validate(
+                        id = item.opt("id"),
+                        text = item.opt("text"),
+                        fromUser = item.opt("fromUser"),
+                    ) ?: throw IOException("Isi rekaman riwayat chat ke-$index tidak valid.")
+                    add(
+                        ChatMessage(
+                            id = record.id,
+                            text = record.text.take(MAX_MESSAGE_CHARS),
+                            fromUser = record.fromUser,
+                        ),
+                    )
                 }
             }.takeLast(MAX_MESSAGES)
         } catch (error: Exception) {
