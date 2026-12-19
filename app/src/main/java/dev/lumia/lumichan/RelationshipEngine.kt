@@ -11,7 +11,7 @@ internal object RelationshipEngine {
         RegexOption.IGNORE_CASE,
     )
     private val negatedAchievementSignal = Regex(
-        """\b(?:tidak|nggak|ngga|gak|belum|gagal)\s+(?:berhasil|lulus|menang)\b""",
+        """\b(?:tidak|nggak|ngga|gak|belum)\s+(?:berhasil|lulus|menang)(?:\s+(?:berhasil|lulus|menang))?|\bgagal\s+(?:berhasil|lulus|menang)\b""",
         RegexOption.IGNORE_CASE,
     )
 
