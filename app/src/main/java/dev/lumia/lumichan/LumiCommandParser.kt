@@ -339,7 +339,7 @@ internal object LumiCommandParser {
             val hour = match.groupValues[1].toIntOrNull() ?: return null
             val minute = match.groupValues[2].toIntOrNull() ?: 0
             val period = match.groupValues[3].takeIf { it.isNotBlank() }
-            val trigger = absoluteTrigger(nowMillis, zone, hour, minute, period, dateWord = null)
+            val trigger = absoluteTrigger(nowMillis, zone, hour, minute, period, dateWordRaw = null)
                 ?: return null
             return TimeMatch(trigger, match.range)
         }
