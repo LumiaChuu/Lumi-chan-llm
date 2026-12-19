@@ -102,7 +102,6 @@ internal fun greetingMessage(): ChatMessage = ChatMessage(
  * Written to LumiDiagnostics log when enabled via diag export.
  */
 internal object LumiPerformance {
-    private const val LOCK = Any()
     private const val MAX_EVENTS = 200
     private val events = mutableListOf<String>()
 
@@ -116,8 +115,7 @@ internal object LumiPerformance {
     }
 
     fun export(): String = synchronized(lock) {
-        events.joinToString("
-")
+        events.joinToString("\n")
     }
 
     internal fun formatLocal(
@@ -473,7 +471,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         }
                         LumiDiagnostics.record(appContext, "Reminder scheduled")
                         val whenText = formatReminderTime(reminder.triggerAtMillis)
-                        val replyMsg = "Siap! Aku akan mengingatkanmu pada $whenText tentang "${reminder.message}". Jangan lupa ya~ 💕"
+                        val replyMsg = "Siap! Aku akan mengingatkanmu pada $whenText tentang \"${reminder.message}\". Jangan lupa ya~ 💕"
                         val statusMsg = "Pengingat Lumi disimpan · $whenText"
                         _uiState.update { state ->
                             state.copy(
@@ -516,7 +514,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         statusIsError = false,
                     )
                 }
-                saveChatHistory()
+                viewModelScope.launch(Dispatchers.IO) { saveChatHistory() }
             }
             else -> {
                 // Move Android assistant execution off main thread
