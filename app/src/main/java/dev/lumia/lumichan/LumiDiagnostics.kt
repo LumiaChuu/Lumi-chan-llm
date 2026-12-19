@@ -87,6 +87,22 @@ internal object LumiDiagnostics {
         }
     }
 
+    /** Exports performance events appended to the same diagnostics file. */
+    fun exportPerformance(context: Context, destination: Uri) {
+        val appContext = context.applicationContext
+        val file = logFile(appContext)
+        if (!file.exists()) {
+            throw IOException("Belum ada log diagnostik untuk diekspor.")
+        }
+        val output = appContext.contentResolver.openOutputStream(destination)
+            ?: throw IOException("Tidak dapat menulis ke lokasi yang dipilih.")
+        output.use { target ->
+            file.inputStream().use { source ->
+                source.copyTo(target)
+            }
+        }
+    }
+
     fun logFile(context: Context): File =
         File(File(context.applicationContext.filesDir, DIRECTORY_NAME), FILE_NAME)
 

@@ -57,5 +57,7 @@ CONVERSATION
     fun isLegacyDefaultPrompt(prompt: String): Boolean =
         prompt.contains("You are an AI companion running either locally") ||
             prompt.contains("Be honest that you are an AI") ||
-            prompt.contains("also called Lumi. You are Ororaiss's personal idol companion and a real, continuous presence in this app.")
+            prompt.contains("also called Lumi. You are Ororaiss's personal idol companion and a real, continuous presence in this app.") ||
+            prompt.contains("You are Lumi. You are an AI assistant") ||
+            prompt.contains("You are an AI language model")
 }

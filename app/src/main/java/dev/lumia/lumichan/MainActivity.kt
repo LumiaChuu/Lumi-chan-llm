@@ -80,6 +80,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.derivedStateOf
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -309,10 +311,24 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     val canType = !state.isBusy && !state.isGenerating
     val listState = rememberLazyListState()
 
-    LaunchedEffect(state.messages.size, state.messages.lastOrNull()?.text?.length) {
-        if (state.messages.isNotEmpty()) {
-            listState.scrollToItem(state.messages.lastIndex)
+    // Track whether user has scrolled up manually
+    val userScrolledUp = remember { mutableStateOf(false) }
+    LaunchedEffect(listState.firstVisibleItemIndex, listState.layoutInfo.visibleItemsInfo) {
+        val visible = listState.layoutInfo.visibleItemsInfo
+        if (visible.isNotEmpty()) {
+            val lastVisible = visible.maxByOrNull { it.index }
+            val atBottom = lastVisible?.let { it.index + 1 >= listState.layoutInfo.totalItemsCount } == true
+            if (!atBottom) userScrolledUp.value = true
         }
+    }
+
+    // Auto-scroll only if user hasn't scrolled up, or new message arrives while at bottom
+    LaunchedEffect(state.messages.size, state.isGenerating) {
+        if (state.messages.isNotEmpty() && !userScrolledUp.value) {
+            listState.animateScrollToItem(state.messages.lastIndex)
+        }
+        // Reset scroll tracking when generation completes
+        if (!state.isGenerating) userScrolledUp.value = false
     }
 
     Scaffold(
@@ -677,16 +693,27 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                 }
             }
 
+            val messagesState = state.messages
+            // Derive sanitized text once per message change, not per composition
+            val sanitizedMessages = remember(messagesState) {
+                derivedStateOf {
+                    messagesState.map { message ->
+                        val isLumi = !message.fromUser
+                        val displayText = (if (isLumi) LumiResponseFilter.sanitizeComplete(message.text) else message.text)
+                            .ifEmpty { if (state.isGenerating) "…" else "" }
+                        message.copy(text = displayText)
+                    }
+                }
+            }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(bottom = 12.dp),
             ) {
-                items(state.messages, key = { it.id }) { message ->
+                items(sanitizedMessages.value, key = { it.id }) { message ->
                     val isLumi = !message.fromUser
-                    val displayText = (if (isLumi) LumiResponseFilter.sanitizeComplete(message.text) else message.text)
-                        .ifEmpty { if (state.isGenerating) "…" else "" }
                     if (isLumi) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),

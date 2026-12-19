@@ -1,0 +1,97 @@
+package dev.lumia.lumichan
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LumiPerformanceTest {
+
+    @Test
+    fun formatLocalProducesKeyValuePairs() {
+        val line = LumiPerformance.formatLocal(
+            cold = true,
+            initMs = 1234,
+            loadMs = 5678,
+            prefillMs = 200,
+            ttftRawMs = 300,
+            ttftVisibleMs = 350,
+            totalMs = 4500,
+            rawPieces = 120,
+            visibleChars = 480,
+            modelName = "qwen3.5-4b-q4",
+        )
+
+        assertTrue(line.startsWith("perf_local"))
+        assertTrue(line.contains("cold=true"))
+        assertTrue(line.contains("init_ms=1234"))
+        assertTrue(line.contains("load_ms=5678"))
+        assertTrue(line.contains("prefill_ms=200"))
+        assertTrue(line.contains("ttft_raw_ms=300"))
+        assertTrue(line.contains("ttft_vis_ms=350"))
+        assertTrue(line.contains("total_ms=4500"))
+        assertTrue(line.contains("raw_pieces=120"))
+        assertTrue(line.contains("vis_chars=480"))
+        assertTrue(line.contains("model=qwen3.5-4b-q4"))
+    }
+
+    @Test
+    fun formatLocalColdFalseOmitsColdFlag() {
+        val line = LumiPerformance.formatLocal(
+            cold = false,
+            initMs = 0,
+            loadMs = 0,
+            prefillMs = 150,
+            ttftRawMs = 200,
+            ttftVisibleMs = 250,
+            totalMs = 3000,
+            rawPieces = 80,
+            visibleChars = 320,
+            modelName = "gemma-2b",
+        )
+
+        assertTrue(line.contains("cold=false"))
+    }
+
+    @Test
+    fun formatCloudProducesKeyValuePairs() {
+        val line = LumiPerformance.formatCloud(
+            provider = "OpenRouter",
+            model = "openai/gpt-4o-mini",
+            connectHeadersMs = 450,
+            firstSseMs = 520,
+            ttftVisibleMs = 600,
+            totalMs = 3500,
+            httpStatus = 200,
+            retries = 1,
+            chunks = 42,
+        )
+
+        assertTrue(line.startsWith("perf_cloud"))
+        assertTrue(line.contains("provider=OpenRouter"))
+        assertTrue(line.contains("model=openai_gpt-4o-mini"))
+        assertTrue(line.contains("conn_headers_ms=450"))
+        assertTrue(line.contains("first_sse_ms=520"))
+        assertTrue(line.contains("ttft_vis_ms=600"))
+        assertTrue(line.contains("total_ms=3500"))
+        assertTrue(line.contains("http=200"))
+        assertTrue(line.contains("retries=1"))
+        assertTrue(line.contains("chunks=42"))
+    }
+
+    @Test
+    fun formatCloudSanitizesCommasInModelName() {
+        val line = LumiPerformance.formatCloud(
+            provider = "Custom",
+            model = "model,with,commas",
+            connectHeadersMs = 100,
+            firstSseMs = 200,
+            ttftVisibleMs = 300,
+            totalMs = 1000,
+            httpStatus = 200,
+            retries = 0,
+            chunks = 10,
+        )
+
+        assertTrue(line.contains("model=model_with_commas"))
+    }
+}

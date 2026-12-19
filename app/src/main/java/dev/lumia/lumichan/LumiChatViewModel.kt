@@ -31,6 +31,10 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.onEach
+import java.time.Instant
 
 data class ChatMessage(
     val id: String,
@@ -91,6 +95,84 @@ internal fun greetingMessage(): ChatMessage = ChatMessage(
  * are persisted locally. Explicit new-chat and model-change actions clear the
  * active transcript to keep the UI and native inference context consistent.
  */
+
+/**
+ * Safe performance instrumentation. No prompts, API keys, or user content.
+ * Categories: cold|warm local, cloud network/provider.
+ * Written to LumiDiagnostics log when enabled via diag export.
+ */
+internal object LumiPerformance {
+    private const val LOCK = Any()
+    private const val MAX_EVENTS = 200
+    private val events = mutableListOf<String>()
+
+    private val lock = Any()
+
+    fun record(event: String) {
+        synchronized(lock) {
+            events.add(event)
+            if (events.size > MAX_EVENTS) events.removeAt(0)
+        }
+    }
+
+    fun export(): String = synchronized(lock) {
+        events.joinToString("
+")
+    }
+
+    internal fun formatLocal(
+        cold: Boolean,
+        initMs: Long,
+        loadMs: Long,
+        prefillMs: Long,
+        ttftRawMs: Long,
+        ttftVisibleMs: Long,
+        totalMs: Long,
+        rawPieces: Int,
+        visibleChars: Int,
+        modelName: String,
+    ): String {
+        return buildString {
+            append("perf_local")
+            append(",cold=").append(cold)
+            append(",init_ms=").append(initMs)
+            append(",load_ms=").append(loadMs)
+            append(",prefill_ms=").append(prefillMs)
+            append(",ttft_raw_ms=").append(ttftRawMs)
+            append(",ttft_vis_ms=").append(ttftVisibleMs)
+            append(",total_ms=").append(totalMs)
+            append(",raw_pieces=").append(rawPieces)
+            append(",vis_chars=").append(visibleChars)
+            append(",model=").append(modelName.replace(",", "_"))
+        }
+    }
+
+    internal fun formatCloud(
+        provider: String,
+        model: String,
+        connectHeadersMs: Long,
+        firstSseMs: Long,
+        ttftVisibleMs: Long,
+        totalMs: Long,
+        httpStatus: Int,
+        retries: Int,
+        chunks: Int,
+    ): String {
+        return buildString {
+            append("perf_cloud")
+            append(",provider=").append(provider)
+            append(",model=").append(model.replace(",", "_"))
+            append(",conn_headers_ms=").append(connectHeadersMs)
+            append(",first_sse_ms=").append(firstSseMs)
+            append(",ttft_vis_ms=").append(ttftVisibleMs)
+            append(",total_ms=").append(totalMs)
+            append(",http=").append(httpStatus)
+            append(",retries=").append(retries)
+            append(",chunks=").append(chunks)
+        }
+    }
+}
+
 class LumiChatViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val storage = ModelStorage(appContext)
@@ -109,6 +191,14 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private var initiativeSnapshot: LumiInitiativeSnapshot = LumiInitiativeSnapshot()
     @Volatile
     private var stateLoaded = false
+
+    // Perf timing
+    private var genStartMs = 0L
+    private var firstRawTokenMs = 0L
+    private var firstVisibleTokenMs = 0L
+    private var initStartMs = 0L
+    private var modelLoadStartMs = 0L
+
     private val runtime: LocalLlmEngine? = runCatching { LlamaCppEngine(appContext) }.getOrNull()
 
     private val _uiState = MutableStateFlow(
@@ -193,6 +283,26 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         recordInitiativeTurn(prompt, now)
 
         val engine: LocalLlmEngine? = if (snapshot.useCloudApi) cloudEngine else runtime
+        // Attach cloud metrics callback
+        if (snapshot.useCloudApi && engine is CloudLlmEngine) {
+            engine.onMetrics = { metrics ->
+                val modelName = snapshot.cloudModel
+                val providerName = snapshot.cloudProvider.displayName
+                LumiPerformance.record(
+                    LumiPerformance.formatCloud(
+                        provider = providerName,
+                        model = modelName,
+                        connectHeadersMs = metrics.connectHeadersMs,
+                        firstSseMs = metrics.firstSseMs,
+                        ttftVisibleMs = metrics.firstVisibleMs,
+                        totalMs = metrics.totalMs,
+                        httpStatus = metrics.httpStatus,
+                        retries = 0, // Not tracked yet
+                        chunks = metrics.chunks,
+                    )
+                )
+            }
+        }
         if (engine == null || !snapshot.isModelReady) {
             appendLocalMessages(
                 userText = prompt,
@@ -217,7 +327,10 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
         generationJob = viewModelScope.launch {
             try {
-                saveChatHistory()
+                // Save chat history AFTER inference starts to reduce TTFT latency.
+                // Fire-and-forget; UI already has the new messages in state.
+                viewModelScope.launch { saveChatHistory() }
+
                 val memoryReply = updateMemoryForPrompt(prompt)
                 if (memoryReply != null) {
                     _uiState.update { state ->
@@ -243,8 +356,17 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     else -> memoryContextPrompt
                 }
                 val responseFilter = LumiResponseFilter()
+                genStartMs = System.currentTimeMillis()
+                firstRawTokenMs = 0L
+                firstVisibleTokenMs = 0L
+                var rawPieces = 0
+                var visibleChars = 0
                 engine.generate(contextualPrompt, MAX_GENERATION_TOKENS).collect { token ->
+                    rawPieces++
+                    if (firstRawTokenMs == 0L) firstRawTokenMs = System.currentTimeMillis()
                     val visibleText = responseFilter.append(token)
+                    visibleChars += visibleText.length
+                    if (visibleText.isNotEmpty() && firstVisibleTokenMs == 0L) firstVisibleTokenMs = System.currentTimeMillis()
                     if (visibleText.isNotEmpty()) {
                         _uiState.update { state ->
                             val updated = state.messages.map { message ->
@@ -254,6 +376,24 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 }
+                val totalMs = System.currentTimeMillis() - genStartMs
+                val prefillMs = if (firstRawTokenMs > 0L) firstRawTokenMs - genStartMs else 0L
+                val ttftRawMs = if (firstRawTokenMs > 0L) firstRawTokenMs - genStartMs else 0L
+                val ttftVisMs = if (firstVisibleTokenMs > 0L) firstVisibleTokenMs - genStartMs else 0L
+                LumiPerformance.record(
+                    LumiPerformance.formatLocal(
+                        cold = false,
+                        initMs = 0,
+                        loadMs = 0,
+                        prefillMs = prefillMs,
+                        ttftRawMs = ttftRawMs,
+                        ttftVisibleMs = ttftVisMs,
+                        totalMs = totalMs,
+                        rawPieces = rawPieces,
+                        visibleChars = visibleChars,
+                        modelName = snapshot.modelName ?: "local",
+                    )
+                )
                 val trailingText = responseFilter.finish()
                 if (trailingText.isNotEmpty()) {
                     _uiState.update { state ->
@@ -265,6 +405,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 }
                 restoreHistoryOnNextPrompt = false
             } catch (e: CancellationException) {
+                // On explicit stop, don't rehydrate history next turn (KV already has partial turn)
+                restoreHistoryOnNextPrompt = false
                 throw e
             } catch (e: Exception) {
                 if (!snapshot.useCloudApi) runtimeLoaded = false
@@ -311,10 +453,6 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
     private fun handleCommand(prompt: String, command: LumiCommand) {
         val now = System.currentTimeMillis()
-        var reply = ""
-        var status = ""
-        var statusIsError = false
-        var reminders = _uiState.value.reminders
         when (command) {
             is LumiCommand.Reminder -> {
                 val reminder = LumiReminder(
@@ -323,54 +461,98 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     triggerAtMillis = command.triggerAtMillis,
                     createdAtMillis = now,
                 )
-                try {
-                    reminders = reminderStore.add(reminder)
+                // Move reminder storage + scheduling off main thread
+                viewModelScope.launch(Dispatchers.IO) {
                     try {
-                        LumiReminderScheduler.schedule(appContext, reminder)
-                    } catch (scheduleError: Exception) {
-                        runCatching { reminderStore.remove(reminder.id) }
-                        throw scheduleError
+                        val updatedReminders = reminderStore.add(reminder)
+                        try {
+                            LumiReminderScheduler.schedule(appContext, reminder)
+                        } catch (scheduleError: Exception) {
+                            runCatching { reminderStore.remove(reminder.id) }
+                            throw scheduleError
+                        }
+                        LumiDiagnostics.record(appContext, "Reminder scheduled")
+                        val whenText = formatReminderTime(reminder.triggerAtMillis)
+                        val replyMsg = "Siap! Aku akan mengingatkanmu pada $whenText tentang "${reminder.message}". Jangan lupa ya~ 💕"
+                        val statusMsg = "Pengingat Lumi disimpan · $whenText"
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages +
+                                    ChatMessage(UUID.randomUUID().toString(), prompt, fromUser = true) +
+                                    ChatMessage(UUID.randomUUID().toString(), replyMsg, fromUser = false),
+                                reminders = updatedReminders,
+                                status = statusMsg,
+                                statusIsError = false,
+                            )
+                        }
+                        saveChatHistory()
+                    } catch (e: Exception) {
+                        val freshReminders = runCatching { reminderStore.loadAll() }.getOrDefault(_uiState.value.reminders)
+                        LumiDiagnostics.record(appContext, "Reminder schedule failed", error = e)
+                        val replyMsg = "Yabai, pengingatnya belum berhasil aku simpan karena kendala penyimpanan atau izin alarm. Coba lagi sebentar, ya~ 🥺"
+                        val statusMsg = "Gagal menyimpan pengingat"
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages +
+                                    ChatMessage(UUID.randomUUID().toString(), prompt, fromUser = true) +
+                                    ChatMessage(UUID.randomUUID().toString(), replyMsg, fromUser = false),
+                                reminders = freshReminders,
+                                status = statusMsg,
+                                statusIsError = true,
+                            )
+                        }
                     }
-                    LumiDiagnostics.record(appContext, "Reminder scheduled")
-                    val whenText = formatReminderTime(reminder.triggerAtMillis)
-                    reply = "Siap! Aku akan mengingatkanmu pada $whenText tentang \"${reminder.message}\". Jangan lupa ya~ 💕"
-                    status = "Pengingat Lumi disimpan · $whenText"
-                } catch (e: Exception) {
-                    reminders = runCatching { reminderStore.loadAll() }.getOrDefault(reminders)
-                    LumiDiagnostics.record(appContext, "Reminder schedule failed", error = e)
-                    reply = "Yabai, pengingatnya belum berhasil aku simpan karena kendala penyimpanan atau izin alarm. Coba lagi sebentar, ya~ 🥺"
-                    status = "Gagal menyimpan pengingat"
-                    statusIsError = true
                 }
             }
             is LumiCommand.ReminderClarification -> {
-                reply = command.question
-                status = "Lumi butuh waktu pengingat"
+                val replyMsg = command.question
+                val statusMsg = "Lumi butuh waktu pengingat"
+                _uiState.update { state ->
+                    state.copy(
+                        messages = state.messages +
+                            ChatMessage(UUID.randomUUID().toString(), prompt, fromUser = true) +
+                            ChatMessage(UUID.randomUUID().toString(), replyMsg, fromUser = false),
+                        status = statusMsg,
+                        statusIsError = false,
+                    )
+                }
+                saveChatHistory()
             }
             else -> {
-                val result = androidAssistant.execute(command)
-                if (result == null) {
-                    reply = "Aku belum bisa menjalankan perintah itu sekarang, maaf ya~ 🥺"
-                    status = "Aksi Lumi belum didukung"
-                    statusIsError = true
-                } else {
-                    reply = result.message
-                    status = if (result.ok) "Aksi Lumi selesai" else "Aksi Lumi belum berhasil"
-                    statusIsError = !result.ok
+                // Move Android assistant execution off main thread
+                viewModelScope.launch(Dispatchers.IO) {
+                    val result = androidAssistant.execute(command)
+                    if (result == null) {
+                        val replyMsg = "Aku belum bisa menjalankan perintah itu sekarang, maaf ya~ 🥺"
+                        val statusMsg = "Aksi Lumi belum didukung"
+                        val statusErr = true
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages +
+                                    ChatMessage(UUID.randomUUID().toString(), prompt, fromUser = true) +
+                                    ChatMessage(UUID.randomUUID().toString(), replyMsg, fromUser = false),
+                                status = statusMsg,
+                                statusIsError = statusErr,
+                            )
+                        }
+                    } else {
+                        val replyMsg = result.message
+                        val statusMsg = if (result.ok) "Aksi Lumi selesai" else "Aksi Lumi belum berhasil"
+                        val statusErr = !result.ok
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages +
+                                    ChatMessage(UUID.randomUUID().toString(), prompt, fromUser = true) +
+                                    ChatMessage(UUID.randomUUID().toString(), replyMsg, fromUser = false),
+                                status = statusMsg,
+                                statusIsError = statusErr,
+                            )
+                        }
+                    }
+                    saveChatHistory()
                 }
             }
         }
-        _uiState.update { state ->
-            state.copy(
-                messages = state.messages +
-                    ChatMessage(UUID.randomUUID().toString(), prompt, fromUser = true) +
-                    ChatMessage(UUID.randomUUID().toString(), reply, fromUser = false),
-                reminders = reminders,
-                status = status,
-                statusIsError = statusIsError,
-            )
-        }
-        viewModelScope.launch { saveChatHistory() }
     }
 
     fun deleteReminder(id: String) {
@@ -1669,6 +1851,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         prompt: String,
         preserveConversation: Boolean = false,
     ): Throwable? {
+        modelLoadStartMs = System.currentTimeMillis()
         val engine = runtime ?: return IllegalStateException("Native runtime tidak tersedia")
         val modelFile = File(path)
         if (!modelFile.isFile) {
@@ -1689,7 +1872,23 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             engine.loadModel(path, prompt)
             runtimeLoaded = true
             if (!preserveConversation) clearChatHistory()
+            val loadMs = System.currentTimeMillis() - modelLoadStartMs
+            val initTotal = System.currentTimeMillis() - initStartMs
             LumiDiagnostics.record(appContext, "Model loaded", modelFile = modelFile)
+            LumiPerformance.record(
+                LumiPerformance.formatLocal(
+                    cold = !runtimeLoaded,
+                    initMs = initTotal,
+                    loadMs = loadMs,
+                    prefillMs = 0,
+                    ttftRawMs = 0,
+                    ttftVisibleMs = 0,
+                    totalMs = 0,
+                    rawPieces = 0,
+                    visibleChars = 0,
+                    modelName = modelFile.name,
+                )
+            )
             null
         } catch (e: CancellationException) {
             throw e

@@ -71,6 +71,19 @@ class LlamaCppEngine(context: Context) : LocalLlmEngine {
         }
     }
 
+    override fun cancelGeneration() {
+        engine.cancelGeneration()
+    }
+
+    override suspend fun resetConversation() {
+        // Must be ModelReady; engine.resetConversation handles state checks internally
+        engine.resetConversation()
+    }
+
+    override suspend fun replaceSystemPrompt(systemPrompt: String) {
+        engine.replaceSystemPrompt(systemPrompt)
+    }
+
     private suspend fun awaitInitialized() {
         val state = withTimeout(STATE_TIMEOUT_MS) {
             engine.state.first {
