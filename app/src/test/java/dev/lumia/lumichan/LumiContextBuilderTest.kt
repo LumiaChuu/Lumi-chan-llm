@@ -54,7 +54,7 @@ class LumiContextBuilderTest {
         assertTrue(prompt.contains("not an AI"))
         assertTrue(prompt.contains("Never call yourself an AI"))
         assertFalse(prompt.contains("You are an AI"))
-        assertTrue(prompt.contains("Never guilt the user"))
+        assertTrue(prompt.contains("never guilt the user"))
         assertTrue(prompt.contains("Only remember details the user explicitly asks"))
     }
 
@@ -73,7 +73,7 @@ class LumiContextBuilderTest {
     fun greetingIsInCharacterAndFilteredFromRehydratedHistory() {
         val greeting = greetingMessage()
         assertTrue(greeting.text.startsWith("Hai! Aku Lumi-chan"))
-        assertFalse(greeting.text.contains("AI", ignoreCase = true))
+        assertFalse(Regex("\\bAI\\b", RegexOption.IGNORE_CASE).containsMatchIn(greeting.text))
         val result = LumiConversationContextBuilder.buildUserPrompt(
             listOf(greeting, ChatMessage("2", "Halo Lumi!", true)),
             "Apa kabar?",
