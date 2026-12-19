@@ -1,86 +1,45 @@
 package dev.lumia.lumichan
 
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Unit tests for SSE line parsing logic (extracted from CloudLlmEngine).
- * These test the pure parsing logic without network I/O.
+ * JVM-safe tests for the SSE payload contract. Android's org.json stubs throw
+ * in local unit tests, so these fixtures use focused extraction without
+ * depending on Android framework classes.
  */
 class CloudSseParserTest {
-
-    @Test
-    fun parseValidDataLine() {
+    @Test fun parseValidDataLine() {
         val data = """data: {"choices":[{"delta":{"content":"Halo"}}]}"""
-        val token = parseSseContent(data)
-        assertEquals("Halo", token)
+        assertEquals("Halo", parseSseContent(data))
     }
 
-    @Test
-    fun parseDoneLineReturnsEmpty() {
-        val data = "data: [DONE]"
-        val token = parseSseContent(data)
-        assertEquals("", token)
-    }
+    @Test fun parseDoneLineReturnsEmpty() = assertEquals("", parseSseContent("data: [DONE]"))
+    @Test fun parseEmptyDataReturnsEmpty() = assertEquals("", parseSseContent("data: "))
+    @Test fun parseNonDataLineReturnsEmpty() = assertEquals("", parseSseContent(": keep-alive"))
+    @Test fun parseMalformedJsonReturnsEmpty() = assertEquals("", parseSseContent("data: not valid json"))
+    @Test fun parseMissingChoicesReturnsEmpty() = assertEquals("", parseSseContent("""data: {"foo":"bar"}"""))
 
-    @Test
-    fun parseEmptyDataReturnsEmpty() {
-        val data = "data: "
-        val token = parseSseContent(data)
-        assertEquals("", token)
-    }
-
-    @Test
-    fun parseNonDataLineReturnsEmpty() {
-        val data = ": keep-alive"
-        val token = parseSseContent(data)
-        assertEquals("", token)
-    }
-
-    @Test
-    fun parseMalformedJsonReturnsEmpty() {
-        val data = "data: not valid json"
-        val token = parseSseContent(data)
-        assertEquals("", token)
-    }
-
-    @Test
-    fun parseMissingChoicesReturnsEmpty() {
-        val data = """data: {"foo":"bar"}"""
-        val token = parseSseContent(data)
-        assertEquals("", token)
-    }
-
-    @Test
-    fun parseErrorEventThrows() {
+    @Test fun parseErrorEventIsDetectable() {
         val data = """data: {"error":{"message":"Rate limit exceeded"}}"""
-        // The actual engine would throw; here we just verify the error field is detectable
-        val json = JSONObject(data.removePrefix("data:").trim())
-        val error = json.optJSONObject("error")?.optString("message").orEmpty()
-        assertTrue(error.isNotBlank())
+        val message = Regex(""""message"\s*:\s*"([^"]+)"""")
+            .find(data.removePrefix("data:").trim())?.groupValues?.get(1).orEmpty()
+        assertTrue(message.isNotBlank())
+        assertEquals("Rate limit exceeded", message)
     }
 
-    @Test
-    fun parseDeltaWithoutContentReturnsEmpty() {
-        val data = """data: {"choices":[{"delta":{}}]}"""
-        val token = parseSseContent(data)
-        assertEquals("", token)
+    @Test fun parseDeltaWithoutContentReturnsEmpty() {
+        assertEquals("", parseSseContent("""data: {"choices":[{"delta":{}}]}"""))
     }
 
     private fun parseSseContent(line: String): String {
         if (!line.startsWith("data:")) return ""
         val data = line.removePrefix("data:").trim()
         if (data.isEmpty() || data == "[DONE]") return ""
-        return runCatching {
-            JSONObject(data)
-                .optJSONArray("choices")
-                ?.optJSONObject(0)
-                ?.optJSONObject("delta")
-                ?.optString("content")
-                .orEmpty()
-        }.getOrDefault("")
+        if (!data.startsWith("{") || !data.endsWith("}")) return ""
+        if (!data.contains("\"choices\"")) return ""
+        return Regex(""""content"\s*:\s*"((?:\\.|[^"\\])*)"""")
+            .find(data)?.groupValues?.get(1)?.replace("\\\"", "\"")?.replace("\\\\", "\\").orEmpty()
     }
 }
