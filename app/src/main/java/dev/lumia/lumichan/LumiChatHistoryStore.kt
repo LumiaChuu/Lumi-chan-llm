@@ -27,7 +27,8 @@ import javax.crypto.spec.GCMParameterSpec
  * Only the most recent bounded portion is retained to avoid unbounded storage.
  */
 internal class LumiChatHistoryStore(context: Context) {
-    private val file = AtomicFile(File(context.filesDir, FILE_NAME))
+    private val historyFile = File(context.filesDir, FILE_NAME)
+    private val file = AtomicFile(historyFile)
     private val ioMutex = Mutex()
 
     suspend fun load(): List<ChatMessage> = ioMutex.withLock {
@@ -39,7 +40,10 @@ internal class LumiChatHistoryStore(context: Context) {
     private fun loadInternal(): List<ChatMessage> {
         val bytes = try {
             file.openRead().use { it.readBytes() }
-        } catch (_: FileNotFoundException) {
+        } catch (error: FileNotFoundException) {
+            if (historyFile.exists()) {
+                throw IOException("File riwayat chat ada tetapi tidak dapat dibaca.", error)
+            }
             return emptyList()
         }
 
