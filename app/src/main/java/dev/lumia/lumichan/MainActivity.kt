@@ -67,7 +67,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
@@ -96,6 +98,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lumia.lumichan.data.ModelEntry
 import java.util.Locale
+import kotlin.math.roundToInt
 
 // Kawaii pastel palette — soft sakura pink, lavender, and cream.
 private val BackgroundTop = Color(0xFFFFF0F8)
@@ -274,6 +277,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var memoriesOpen by remember { mutableStateOf(false) }
     var remindersOpen by remember { mutableStateOf(false) }
     var cloudApiOpen by remember { mutableStateOf(false) }
+    var personalityOpen by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     var notificationsGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
@@ -287,6 +291,9 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         if (state.reminders.isNotEmpty() && !notificationsGranted) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+    LaunchedEffect(notificationsGranted) {
+        viewModel.refreshInitiativeSchedule()
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -345,7 +352,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                             fontSize = 19.sp,
                         )
                         Text(
-                            text = "Entitas Lumi · ${state.mood.emotion.emoji} ${state.mood.emotion.label}",
+                            text = "Entitas Lumi · ${state.mood.emotion.emoji} ${state.mood.emotion.label} · ${state.behaviorState.behavior.emoji} ${state.behaviorState.behavior.label}",
                             color = Color(0xFF8D6E9E),
                             fontSize = 10.sp,
                             maxLines = 1,
@@ -387,6 +394,14 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         },
                     )
                     KawaiiChip("API", enabled = canInteract, onClick = { cloudApiOpen = true })
+                    KawaiiChip(
+                        "Kepribadian",
+                        enabled = canInteract,
+                        onClick = {
+                            personalityOpen = true
+                            settingsOpen = false
+                        },
+                    )
                     KawaiiChip("Pengaturan", enabled = canInteract, onClick = { settingsOpen = true })
                 }
             }
@@ -771,6 +786,19 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         )
     }
 
+    if (personalityOpen) {
+        PersonalityDialog(
+            personality = state.personality,
+            onSave = { preferences ->
+                viewModel.savePersonalityPreferences(preferences)
+                if (preferences.initiative.enabled && !notificationsGranted) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+            onDismiss = { personalityOpen = false },
+        )
+    }
+
     if (cloudApiOpen) {
         CloudApiDialog(
             state = state,
@@ -1023,6 +1051,219 @@ private fun SettingsDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Batal", color = Muted) } },
     )
+}
+
+@Composable
+private fun PersonalityDialog(
+    personality: LumiPersonalityPreferences,
+    onSave: (LumiPersonalityPreferences) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var genki by remember(personality) { mutableStateOf(personality.genkiIntensity) }
+    var affection by remember(personality) { mutableStateOf(personality.affectionIntensity) }
+    var curiosity by remember(personality) { mutableStateOf(personality.curiosityIntensity) }
+    var playfulness by remember(personality) { mutableStateOf(personality.playfulnessIntensity) }
+    var focus by remember(personality) { mutableStateOf(personality.focusIntensity) }
+    var initiativeEnabled by remember(personality) { mutableStateOf(personality.initiative.enabled) }
+    var initiativeIntensity by remember(personality) { mutableStateOf(personality.initiative.intensity) }
+    var frequency by remember(personality) { mutableStateOf(personality.initiative.frequency) }
+    var quietStartHour by remember(personality) {
+        mutableStateOf(personality.initiative.quietHoursStartMinute / 60)
+    }
+    var quietEndHour by remember(personality) {
+        mutableStateOf(personality.initiative.quietHoursEndMinute / 60)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = TextDark,
+        textContentColor = TextDark,
+        shape = RoundedCornerShape(28.dp),
+        title = {
+            Text(
+                "Kepribadian & Inisiatif Lumi ♡",
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Atur intensitas gaya Lumi. Mode perilaku dipilih otomatis dari konteks obrolan; Lumi tetap jadi dirinya sendiri di semua model.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                )
+                PersonalitySlider("Ceria (Genki)", genki) { genki = it }
+                PersonalitySlider("Kelembutan (Affection)", affection) { affection = it }
+                PersonalitySlider("Rasa penasaran (Curious)", curiosity) { curiosity = it }
+                PersonalitySlider("Kejahilan (Playful)", playfulness) { playfulness = it }
+                PersonalitySlider("Fokus & akurasi (Focus)", focus) { focus = it }
+                Text(
+                    "Inisiatif Lumi",
+                    color = AccentDeep,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Notifikasi inisiatif",
+                            color = TextDark,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "Sapaan, progres proyek, dan tindak lanjut pengingat.",
+                            color = Muted,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    Switch(
+                        checked = initiativeEnabled,
+                        onCheckedChange = { initiativeEnabled = it },
+                    )
+                }
+                PersonalitySlider(
+                    label = "Intensitas inisiatif",
+                    value = initiativeIntensity,
+                    enabled = initiativeEnabled,
+                ) { initiativeIntensity = it }
+                Text(
+                    "Frekuensi inisiatif",
+                    color = TextDark,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LumiInitiativeFrequency.entries.forEach { option ->
+                        KawaiiChip(
+                            label = if (option == frequency) "${option.label} ✓" else option.label,
+                            enabled = initiativeEnabled,
+                            onClick = { frequency = option },
+                        )
+                    }
+                }
+                Text(
+                    "Jam tenang (tanpa notifikasi inisiatif)",
+                    color = TextDark,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                QuietHourRow("Mulai", quietStartHour, initiativeEnabled) { quietStartHour = it }
+                QuietHourRow("Selesai", quietEndHour, initiativeEnabled) { quietEndHour = it }
+                Text(
+                    "Nilai saat ini: Genki $genki% · Affection $affection% · Curious $curiosity% · Playful $playfulness% · Focus $focus%",
+                    color = Muted,
+                    fontSize = 10.sp,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(
+                        LumiPersonalityPreferences(
+                            genkiIntensity = genki,
+                            affectionIntensity = affection,
+                            curiosityIntensity = curiosity,
+                            playfulnessIntensity = playfulness,
+                            focusIntensity = focus,
+                            initiative = LumiInitiativePreferences(
+                                enabled = initiativeEnabled,
+                                intensity = initiativeIntensity,
+                                frequency = frequency,
+                                quietHoursStartMinute = quietStartHour * 60,
+                                quietHoursEndMinute = quietEndHour * 60,
+                            ),
+                        ),
+                    )
+                    onDismiss()
+                },
+            ) { Text("Simpan", color = AccentDeep) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal", color = Muted) }
+        },
+    )
+}
+
+@Composable
+private fun PersonalitySlider(
+    label: String,
+    value: Int,
+    enabled: Boolean = true,
+    onChange: (Int) -> Unit,
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                label,
+                color = if (enabled) TextDark else Muted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "$value%",
+                color = if (enabled) AccentDeep else Muted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.roundToInt().coerceIn(0, 100)) },
+            valueRange = 0f..100f,
+            enabled = enabled,
+        )
+    }
+}
+
+@Composable
+private fun QuietHourRow(
+    label: String,
+    hour: Int,
+    enabled: Boolean,
+    onChange: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            color = if (enabled) TextDark else Muted,
+            fontSize = 12.sp,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(
+            enabled = enabled,
+            onClick = { onChange((hour + 23) % 24) },
+        ) { Text("−", color = if (enabled) AccentDeep else Muted) }
+        Text(
+            String.format(Locale.US, "%02d:00", hour),
+            color = if (enabled) AccentDeep else Muted,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        TextButton(
+            enabled = enabled,
+            onClick = { onChange((hour + 1) % 24) },
+        ) { Text("+", color = if (enabled) AccentDeep else Muted) }
+    }
 }
 
 @Composable

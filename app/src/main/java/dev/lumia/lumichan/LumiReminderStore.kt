@@ -186,17 +186,32 @@ internal object LumiReminderScheduler {
 }
 
 internal object LumiNotificationHelper {
-    private const val CHANNEL_ID = "lumi_reminders"
+    private const val REMINDER_CHANNEL_ID = "lumi_reminders"
+    private const val INITIATIVE_CHANNEL_ID = "lumi_initiative"
 
-    fun showReminder(context: Context, id: String, message: String) {
+    /** Notification permission and app-level switch must both allow posting. */
+    fun canPostNotifications(context: Context): Boolean {
         val appContext = context.applicationContext
-        ensureChannel(appContext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            return false
         }
+        return runCatching {
+            NotificationManagerCompat.from(appContext).areNotificationsEnabled()
+        }.getOrDefault(true)
+    }
+
+    fun showReminder(context: Context, id: String, message: String) {
+        val appContext = context.applicationContext
+        ensureChannel(
+            appContext,
+            REMINDER_CHANNEL_ID,
+            "Pengingat Lumi",
+            "Pengingat dan alarm dari Lumi-chan",
+        )
+        if (!canPostNotifications(appContext)) return
         val body = message.trim().ifBlank { "Pengingat dari Lumi" }.take(240)
         val openIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -207,7 +222,7 @@ internal object LumiNotificationHelper {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(appContext, REMINDER_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_lumi)
             .setContentTitle("Lumi-chan ♡ Pengingat")
             .setContentText(body)
@@ -222,15 +237,52 @@ internal object LumiNotificationHelper {
         }
     }
 
-    private fun ensureChannel(context: Context) {
+    /** Posts one proactive Lumi initiative. Never called for reminders, which use their own channel. */
+    fun showInitiative(context: Context, eventId: String, title: String, message: String): Boolean {
+        val appContext = context.applicationContext
+        ensureChannel(
+            appContext,
+            INITIATIVE_CHANNEL_ID,
+            "Inisiatif Lumi",
+            "Sapaan, progres proyek, dan tindak lanjut dari Lumi-chan",
+        )
+        if (!canPostNotifications(appContext)) return false
+        val safeTitle = title.trim().ifBlank { "Lumi-chan ♡" }.take(80)
+        val body = message.trim().ifBlank { "Lumi menyapamu~ ♡" }.take(260)
+        val openIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val notificationId = eventId.hashCode() and 0x7fffffff
+        val contentIntent = PendingIntent.getActivity(
+            appContext,
+            notificationId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(appContext, INITIATIVE_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_lumi)
+            .setContentTitle(safeTitle)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent)
+            .build()
+        return runCatching {
+            NotificationManagerCompat.from(appContext).notify(notificationId, notification)
+        }.isSuccess
+    }
+
+    private fun ensureChannel(context: Context, id: String, name: String, descriptionText: String) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        if (manager.getNotificationChannel(id) != null) return
         val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Pengingat Lumi",
+            id,
+            name,
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "Pengingat dan alarm dari Lumi-chan"
+            description = descriptionText
             enableVibration(true)
         }
         manager.createNotificationChannel(channel)

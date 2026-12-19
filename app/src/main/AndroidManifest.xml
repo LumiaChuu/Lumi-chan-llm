@@ -37,6 +37,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".LumiInitiativeReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".LumiReminderBootReceiver"
             android:exported="true">
             <intent-filter>

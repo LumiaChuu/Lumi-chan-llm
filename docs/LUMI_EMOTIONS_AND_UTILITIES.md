@@ -1,4 +1,8 @@
-# Lumi emotions, reminders & Android utilities (0.6.0)
+# Lumi emotions, reminders & Android utilities (0.7.0)
+
+## Dynamic personality, simulated emotional state & initiatives (0.7.0)
+
+See `docs/LUMI_PERSONALITY_AND_INITIATIVE.md` for the behavior modes (Focus/Curious/Affection/Genki), bounded simulated emotional parameters, the **Kepribadian** settings dialog, four-category relationship memory, and the `AlarmManager`-based initiative notification system (`Inisiatif Lumi` channel, quiet hours 22:00–07:00, frequency, duplicate prevention, boot/timezone re-arming). The existing `<lumi_affect>` mood block is unchanged and coexists with the new `<lumi_behavior>` and `<relationship_context>` blocks.
 
 ## Emotions
 
@@ -15,8 +19,8 @@
 - Relative durations (`detik`, `menit`, `jam`, `hari`, `minggu`, `seconds`, `minutes`, `hours`, `days`, `setengah jam/menit`) and absolute times (`pagi/siang/sore/malam`, `am/pm`, `jam/pukul HH:mm`, `besok/tomorrow`, `lusa`, `hari ini`) are parsed deterministically in the device timezone without calling the LLM.
 - Missing/ambiguous time returns a friendly clarification question instead of guessing.
 - Reminders are stored as JSON in app-private SharedPreferences (`lumi_reminders`) with deterministic IDs, scheduled with `AlarmManager.setExactAndAllowWhileIdle` when exact alarms are permitted, falling back to `setAndAllowWhileIdle`.
-- `LumiReminderReceiver` removes the fired reminder and posts a high-priority notification in channel `Pengingat Lumi` (small icon `ic_stat_lumi`). `LumiReminderBootReceiver` re-arms future reminders and notifies recent missed ones (within 24 h) after reboot, time/timezone change, or app update.
-- Android 13+ `POST_NOTIFICATIONS` is requested when reminders exist or via the **Pengingat** dialog. The dialog also shows whether exact alarms are allowed and offers a shortcut to the system permission screen (`SCHEDULE_EXACT_ALARM`).
+- `LumiReminderReceiver` removes the fired reminder and posts a high-priority notification in channel `Pengingat Lumi` (small icon `ic_stat_lumi`). It also records the fired reminder in `lumi_initiative` so the initiative engine can offer a one-shot follow-up reminder (if initiative is enabled). `LumiReminderBootReceiver` re-arms future reminders and notifies recent missed ones (within 24 h) after reboot, time/timezone change, or app update. It also refreshes initiatives: boot/app update re-arms the persisted plan or notifies a recent missed one (within 6 h), while clock/timezone changes recompute the next initiative in the new local time.
+- Android 13+ `POST_NOTIFICATIONS` is requested when reminders exist, when saving personality settings with initiative enabled, or via the **Pengingat** dialog. The dialog also shows whether exact alarms are allowed and offers a shortcut to the system permission screen (`SCHEDULE_EXACT_ALARM`). The initiative scheduler falls back to inexact `setAndAllowWhileIdle` when exact alarms are not permitted.
 - Starting the app cleans up overdue reminders from the list and re-arms upcoming ones. The **Pengingat** chip lists active reminders and lets the user delete them (cancelling the alarm).
 
 ## Android utilities
@@ -30,4 +34,4 @@ Executed as standard Android intents with no hidden/dangerous actions:
 
 ## Permissions
 
-Manifest additions: `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `SCHEDULE_EXACT_ALARM`, `SET_ALARM`, `VIBRATE`. No contacts, SMS-send, or call permissions are requested.
+Manifest additions: `POST_NOTIFICATIONS`, `RECEIVE_BOOT_COMPLETED`, `SCHEDULE_EXACT_ALARM`, `SET_ALARM`, `VIBRATE`. `LumiInitiativeReceiver` is declared non-exported and only receives explicit alarms. No contacts, SMS-send, call, background-service, or WorkManager permissions/processes are used.

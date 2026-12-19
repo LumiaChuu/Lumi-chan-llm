@@ -10,10 +10,12 @@ Android-first local AI companion with an optional, explicitly configured cloud A
 - **Cloud inference (opt-in):** OpenAI, OpenRouter, Google Gemini (OpenAI-compatible endpoint), and custom HTTPS OpenAI-compatible endpoints via the **API** dialog
 - API profile and key encrypted with AES-256-GCM using an Android Keystore key; saving is read back and verified, errors stay visible in the **API** dialog, and the dialog clearly shows when a key is stored instead of leaving the field blank. A second app-private recovery copy protects against Android Keystore key invalidation; the key is never shown in UI state or diagnostics
 - **Lumi entity persona:** canonical persona in `LumiPersona.kt` v9 (creator Ororaiss, Indonesian voice, Lumi as a continuous entity who never self-identifies as an AI/model/bot, healthy boundaries, living emotions, and real Android utilities). Legacy AI-identity and v8 prompts are migrated automatically on upgrade
+- **Dynamic personality & initiative system (0.7.0):** deterministic behavior engine (`LumiBehaviorEngine.kt`) selects Focus / Curious / Affection / Genki from conversation signals, mood/memory context, and user preference weights, while six simulated emotional parameters (energy, affection, curiosity, playfulness, focus, initiative in 0.0–1.0) transition smoothly and persist across restarts; a private `<lumi_behavior>` prompt block guides both local GGUF and Cloud API models without replacing Lumi's identity. Configurable in the **Kepribadian** dialog (Genki 85%, Affection 85%, Curious 75%, Playful 70%, Focus 95%, Initiative 70%, frequency Jarang/Seimbang/Sering, quiet hours 22:00–07:00, enable/disable). See `docs/LUMI_PERSONALITY_AND_INITIATIVE.md`
+- **Proactive initiatives (Android-native, no background service):** `AlarmManager` + `BroadcastReceiver` schedule at most one pending initiative for scheduled greeting, contextual greeting, reminder follow-up, project progress, conversation continuation, and milestone celebration with a dedicated **Inisiatif Lumi** notification channel, persisted plan/delivery state, duplicate prevention per kind per day, frequency/intensity spacing, quiet hours, notification permission checks, and boot/time/timezone/app-update re-arming
 - **Emotions that feel human:** persistent affective state (`LumiEmotion.kt`, 11 feelings) reacts to Ororaiss's messages, fades naturally over time, appears as a visible mood badge/avatar tint, and is injected into each prompt as private `<lumi_affect>` guidance without exposing labels or scores
-- **Reminders & Android utilities:** natural Indonesian/English chat commands create persisted one-shot reminders (`AlarmManager`, notification channel, boot/time-change rescheduling, Android 13+ notification permission request, exact-alarm permission helper) and execute safe utilities (open installed apps/URLs/settings, web search, set alarm/timer via system Clock, open SMS draft, open dialer). Management UI is available in the **Pengingat** chip
+- **Reminders & Android utilities:** natural Indonesian/English chat commands create persisted one-shot reminders (`AlarmManager`, notification channel, boot/time-change rescheduling, Android 13+ notification permission request, exact-alarm permission helper) and execute safe utilities (open installed apps/URLs/settings, web search, set alarm/timer via system Clock, open SMS draft, open dialer). Management UI is available in the **Pengingat** chip. Fired reminders also feed context for one-shot initiative follow-up notifications
 - **Chat without a loaded model:** reminder and utility commands still work even before a GGUF is imported or when Cloud API is not configured
-- **Encrypted memory:** explicit `Ingat:` / `Lupakan:` / `Hapus semua ingatan` commands, bounded lexical retrieval, review/delete UI (see `docs/LUMI_COMPANION_MEMORY.md`)
+- **Encrypted memory & relationship profile:** explicit `Ingat:` / `Lupakan:` / `Hapus semua ingatan` commands, four memory categories (Personal, Episodic, Relationship, Contextual) with legacy migration, normalized dedupe/update, bounded category-aware retrieval, review/delete UI; aggregate relationship profile (closeness, meaningful interactions, milestones) persisted in encrypted `lumi_relationship.enc` and injected via `<relationship_context>` (see `docs/LUMI_COMPANION_MEMORY.md` and `docs/LUMI_HYBRID_RELATIONSHIP.md`)
 - **Encrypted chat history:** active transcript persisted across launches and bounded recent context rehydrated into the first prompt after a model load (see `docs/LUMI_CHAT_HISTORY.md`)
 - Streamed reasoning-filter guards so explicit reasoning markers are not shown in chat
 - Privacy-conscious diagnostics log (device/memory/error metadata only, never chat text, memories, prompts, or API keys) with export through the document picker
@@ -31,7 +33,8 @@ Android-first local AI companion with an optional, explicitly configured cloud A
 - Switching between cloud and local reloads the local model so the native context matches the visible transcript.
 - The upstream inference engine is a process-wide singleton whose `destroy()` permanently cancels its internal scope, so the app switches models with `unloadModel()` + `loadModel()` and never calls `destroy()`.
 - Imported models live in `filesDir/models` under sanitized display names; duplicate names get a numeric suffix.
-- The relationship core (`RelationshipEngine`, `RelationshipProfile`) is an isolated, tested Phase 1 foundation and is not yet wired into inference or persistence (`docs/LUMI_HYBRID_RELATIONSHIP.md`).
+- The relationship core (`RelationshipEngine`, `RelationshipProfile`, `LumiRelationshipStore`) is wired into inference and persistence: explicit meaningful-interaction signals update the profile, achievement memories record milestones, and the encrypted profile is restored on launch and injected as bounded `<relationship_context>` guidance (`docs/LUMI_HYBRID_RELATIONSHIP.md`).
+- Behavior mode selection and simulated emotional state are owned by the app (`LumiBehaviorEngine`, `LumiPersonalityStore`), not delegated to the LLM; every chat turn transitions state deterministically and injects a compact `<lumi_behavior>` block that the model only expresses as Lumi. Initiative notifications are computed by `LumiInitiativeEngine` and scheduled by `LumiInitiativeScheduler` via `AlarmManager` with a manifest-registered receiver and SharedPreferences state (`lumi_personality`, `lumi_initiative`), avoiding any long-lived background process.
 - Cloud mode is stateless on-device: each request sends the system prompt, bounded recent transcript, approved memory context, and the latest user message directly to the selected provider.
 
 ## Target device profile
@@ -97,7 +100,8 @@ The mobile memory patch in `examples/llama.android/lib/src/main/cpp/ai_chat.cpp`
 
 ## Features and commands
 
-- **Memory:** `Ingat: ...`, `Lupakan: ...`, `Hapus semua ingatan`; review/delete via the **Memori** action.
+- **Kepribadian:** dialog for behavior intensity sliders (Genki, Affection, Curious, Playful, Focus), initiative intensity, frequency (Jarang/Seimbang/Sering), and quiet hours; saving requests notification permission if initiative is enabled and not yet allowed.
+- **Memori:** `Ingat: ...`, `Lupakan: ...`, `Hapus semua ingatan`; four categories (Personal/Episodic/Relationship/Contextual); review/delete via the **Memori** action.
 - **Reminders:** `ingatkan aku 10 menit lagi untuk minum obat`, `ingatkan aku besok jam 7 pagi untuk bangun`; view/delete and check notification/exact-alarm permissions via the **Pengingat** action.
 - **Android utilities:** `pasang timer 5 menit untuk masak`, `pasang alarm jam 6 pagi`, `buka WhatsApp`, `buka google.com`, `cari di google anime terbaik`, `kirim sms ke 0812... isi halo`, `telepon 0812...`, `buka wifi`.
 - **Cloud/local switch:** **API** dialog; shows saved provider/key status and active mode, surfaces save/verification errors, and keeps the dialog open until the save succeeds. "Hapus API" removes the encrypted credentials and returns to local mode.
@@ -110,6 +114,7 @@ The mobile memory patch in `examples/llama.android/lib/src/main/cpp/ai_chat.cpp`
 - `docs/LUMI_COMPANION_MEMORY.md`
 - `docs/LUMI_CLOUD_API.md`
 - `docs/LUMI_HYBRID_RELATIONSHIP.md`
+- `docs/LUMI_PERSONALITY_AND_INITIATIVE.md`
 - `docs/LUMI_EMOTIONS_AND_UTILITIES.md`
 
 ## License

@@ -28,6 +28,81 @@ data class LumiMemory(
 )
 
 /**
+ * Four relationship-memory categories. Legacy categories ("Preferensi",
+ * "Proyek") are mapped safely when old memories are loaded/saved.
+ */
+enum class LumiMemoryCategory(val key: String, val label: String) {
+    PERSONAL("Personal", "Personal"),
+    EPISODIC("Episodic", "Pengalaman"),
+    RELATIONSHIP("Relationship", "Hubungan"),
+    CONTEXTUAL("Contextual", "Konteks proyek");
+
+    companion object {
+        fun fromStored(raw: String?): LumiMemoryCategory = when (raw?.trim()?.lowercase(Locale.ROOT)) {
+            "episodic", "pengalaman", "kejadian" -> EPISODIC
+            "relationship", "hubungan", "relasi" -> RELATIONSHIP
+            "contextual", "kontekstual", "proyek", "project", "konteks" -> CONTEXTUAL
+            else -> PERSONAL
+        }
+
+        fun preferredForQuery(query: String): LumiMemoryCategory? {
+            val normalized = query.trim()
+            if (normalized.isBlank()) return null
+            return when {
+                LumiMemoryClassifier.isAchievement(normalized) ||
+                    normalized.contains("pencapaian", ignoreCase = true) -> EPISODIC
+                LumiMemoryClassifier.isRelationship(normalized) -> RELATIONSHIP
+                LumiMemoryClassifier.isContextual(normalized) -> CONTEXTUAL
+                else -> null
+            }
+        }
+    }
+}
+
+/** Deterministic, non-LLM classification of explicit user memory requests. */
+internal object LumiMemoryClassifier {
+    private val achievementRegex = Regex(
+        """\b(berhasil|lulus|menang|juara|diterima kerja|diterima di|selesai juga|akhirnya bisa|akhirnya jadi|passed|got the job|promotion|naik jabatan|wisuda|pencapaian|prestasi)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val eventRegex = Regex(
+        """\b(kemarin|tadi malam|hari ini|minggu lalu|bulan lalu|tahun lalu|pertama kali|ulang tahun|liburan|perjalanan|momen|kejadian|acara|konser|wawancara|presentasi|ujian|sidang|milestone)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val relationshipRegex = Regex(
+        """\b(hubungan kita|kita berdua|kamu dan aku|aku dan kamu|kangen|rindu|sayang kamu|aku sayang|cinta kita|perasaan(?:ku|mu)?|nyaman ngobrol|batas(?:ku)?|privasi(?:ku)?|kebiasaan kita|rutinitas kita|cara kamu|gaya kamu|aku suka kalau kamu|aku senang kalau kamu|kita selalu|kita sering|panggil aku|panggilanmu|panggilanku)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val contextualRegex = Regex(
+        """\b(proyek|project|repo|repository|koding|coding|ngoding|aplikasi|fitur|feature|bug|rilis|release|github|tugas|pekerjaan|kerja|deadline|kantor|sekolah|kuliah|belajar|jadwal|target|rencana|laporan|client|klien)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val preferenceRegex = Regex(
+        """\b(aku suka|saya suka|aku lebih suka|saya lebih suka|favorit|kesukaan|hobi|kebiasaan(?:ku| saya)?)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun classify(content: String): LumiMemoryCategory {
+        val normalized = content.trim()
+        if (normalized.isBlank()) return LumiMemoryCategory.PERSONAL
+        return when {
+            achievementRegex.containsMatchIn(normalized) -> LumiMemoryCategory.EPISODIC
+            relationshipRegex.containsMatchIn(normalized) -> LumiMemoryCategory.RELATIONSHIP
+            contextualRegex.containsMatchIn(normalized) -> LumiMemoryCategory.CONTEXTUAL
+            eventRegex.containsMatchIn(normalized) -> LumiMemoryCategory.EPISODIC
+            preferenceRegex.containsMatchIn(normalized) -> LumiMemoryCategory.PERSONAL
+            else -> LumiMemoryCategory.PERSONAL
+        }
+    }
+
+    fun isAchievement(text: String): Boolean = achievementRegex.containsMatchIn(text.trim())
+
+    fun isRelationship(text: String): Boolean = relationshipRegex.containsMatchIn(text.trim())
+
+    fun isContextual(text: String): Boolean = contextualRegex.containsMatchIn(text.trim())
+}
+
+/**
  * User-approved long-term memories, encrypted with an AES-256-GCM key held by
  * Android Keystore. Unencrypted legacy payloads at this path are migrated on read.
  */
@@ -47,7 +122,9 @@ internal class LumiMemoryStore(context: Context) {
                         add(
                             LumiMemory(
                                 id = id,
-                                category = item.optString("category", "Personal"),
+                                category = LumiMemoryCategory.fromStored(
+                                    item.optString("category", LumiMemoryCategory.PERSONAL.key),
+                                ).key,
                                 content = content.take(MAX_CONTENT_LENGTH),
                                 updatedAt = item.optLong("updatedAt"),
                             ),
@@ -72,7 +149,7 @@ internal class LumiMemoryStore(context: Context) {
             array.put(
                 JSONObject()
                     .put("id", memory.id)
-                    .put("category", memory.category.take(40))
+                    .put("category", LumiMemoryCategory.fromStored(memory.category).key)
                     .put("content", content)
                     .put("updatedAt", memory.updatedAt),
             )
@@ -84,91 +161,28 @@ internal class LumiMemoryStore(context: Context) {
      * Only an explicit "ingat/catat/remember" request creates a memory.
      * Sensitive categories and credentials are deliberately excluded.
      */
-    fun isExplicitMemoryRequest(text: String): Boolean {
-        val patterns = listOf(
-            Regex("(?i)^\\s*(?:tolong\\s+)?(?:ingat(?:lah)?(?:\\s+bahwa)?|catat(?:lah)?(?:\\s+bahwa)?)\\s*[:,-]?\\s*(.+)$"),
-            Regex("(?i)^\\s*(?:please\\s+)?remember(?:\\s+that)?\\s*[:,-]?\\s*(.+)$"),
-        )
-        return patterns.any { it.matches(text.trim()) }
-    }
+    fun isExplicitMemoryRequest(text: String): Boolean =
+        matchesExplicitMemoryRequest(text)
 
     fun extractExplicitRequest(text: String): LumiMemory? {
-        val patterns = listOf(
-            Regex("(?i)^\\s*(?:tolong\\s+)?(?:ingat(?:lah)?(?:\\s+bahwa)?|catat(?:lah)?(?:\\s+bahwa)?)\\s*[:,-]?\\s*(.+)$"),
-            Regex("(?i)^\\s*(?:please\\s+)?remember(?:\\s+that)?\\s*[:,-]?\\s*(.+)$"),
-        )
-        val content = patterns.firstNotNullOfOrNull { pattern ->
-            pattern.matchEntire(text.trim())?.groupValues?.getOrNull(1)
-        }?.trim()?.trimEnd('.', '!', '?') ?: return null
-
-        if (content.length !in 4..MAX_CONTENT_LENGTH) return null
-        val normalized = content.lowercase(Locale.ROOT)
-        val containsSensitiveData = SENSITIVE_TERMS.any { term ->
-            val normalizedTerm = normalize(term)
-            if (' ' in normalizedTerm) normalized.contains(normalizedTerm)
-            else normalized.split(' ').contains(normalizedTerm)
-        }
-        if (containsSensitiveData) return null
-
-        val category = when {
-            PROJECT_TERMS.any(normalized::contains) -> "Proyek"
-            PREFERENCE_TERMS.any(normalized::contains) -> "Preferensi"
-            else -> "Personal"
-        }
+        val content = extractExplicitMemoryContent(text) ?: return null
+        val category = LumiMemoryClassifier.classify(content).key
         return LumiMemory(UUID.randomUUID().toString(), category, content, System.currentTimeMillis())
     }
 
-    fun extractForgetQuery(text: String): String? {
-        val pattern = Regex("(?i)^\\s*(?:tolong\\s+)?(?:lupakan|hapus\\s+(?:ingatan|memori)(?:\\s+tentang)?|forget)\\s*[:,-]?\\s*(.+)$")
-        val query = pattern.matchEntire(text.trim())?.groupValues?.getOrNull(1)?.trim()
-            ?.trimEnd('.', '!', '?') ?: return null
-        return query.takeIf { it.length >= 3 && it.length <= MAX_CONTENT_LENGTH }
-    }
+    fun extractForgetQuery(text: String): String? = extractForgetQueryText(text)
 
-    fun isForgetAllRequest(text: String): Boolean {
-        val command = Regex(
-            "(?i)^\\s*(?:tolong\\s+)?(?:hapus semua (?:ingatan|memori)|lupakan semuanya|lupakan semua yang kamu ingat|forget all memories)\\s*[.!?]*$",
-        )
-        return command.matches(text.trim())
-    }
+    fun isForgetAllRequest(text: String): Boolean = isForgetAllCommand(text)
 
-    fun upsert(existing: List<LumiMemory>, candidate: LumiMemory): List<LumiMemory> {
-        val key = normalize(candidate.content)
-        val previous = existing.firstOrNull { normalize(it.content) == key }
-        val merged = if (previous == null) existing + candidate
-        else existing.filterNot { it.id == previous.id } + candidate.copy(id = previous.id)
-        return merged.sortedByDescending { it.updatedAt }.take(MAX_MEMORIES)
-    }
+    fun upsert(existing: List<LumiMemory>, candidate: LumiMemory): List<LumiMemory> =
+        upsertMemories(existing, candidate)
 
-    fun forget(existing: List<LumiMemory>, query: String): List<LumiMemory> {
-        val normalized = normalize(query)
-        if (normalized.isBlank()) return existing
-        return existing.filterNot { memory ->
-            val content = normalize(memory.content)
-            content == normalized || content.contains(normalized) || normalized.contains(content)
-        }
-    }
+    fun forget(existing: List<LumiMemory>, query: String): List<LumiMemory> =
+        forgetMemories(existing, query)
 
     /** Bounded lexical retrieval: no embedding model and no extra LLM call. */
-    fun relevant(memories: List<LumiMemory>, query: String, limit: Int = 4): List<LumiMemory> {
-        val asksForMemoryOverview = listOf(
-            "apa yang kamu ingat", "apa saja yang kamu ingat", "ingat tentang aku",
-            "apa yang kamu ketahui tentang aku", "what do you remember",
-        ).any(query.lowercase(Locale.ROOT)::contains)
-        if (asksForMemoryOverview) {
-            return memories.sortedByDescending { it.updatedAt }.take(limit.coerceIn(1, MAX_RETRIEVAL))
-        }
-        val queryTerms = terms(query)
-        if (queryTerms.isEmpty()) return emptyList()
-        return memories.mapNotNull { memory ->
-            val memoryTerms = terms(memory.content + " " + memory.category)
-            val overlap = queryTerms.count { it in memoryTerms }
-            if (overlap == 0) null else memory to overlap
-        }.sortedWith(
-            compareByDescending<Pair<LumiMemory, Int>> { it.second }
-                .thenByDescending { it.first.updatedAt },
-        ).take(limit.coerceIn(1, MAX_RETRIEVAL)).map { it.first }
-    }
+    fun relevant(memories: List<LumiMemory>, query: String, limit: Int = 4): List<LumiMemory> =
+        relevantMemories(memories, query, limit)
 
     private fun readDecryptedOrLegacy(): String? {
         val bytes = try {
@@ -240,16 +254,10 @@ internal class LumiMemoryStore(context: Context) {
         return generator.generateKey()
     }
 
-    private fun normalize(value: String): String =
-        value.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
-
-    private fun terms(value: String): Set<String> =
-        normalize(value).split(' ').filter { it.length >= 3 && it !in STOP_WORDS }.toSet()
-
     private fun ByteArray.startsWith(prefix: ByteArray): Boolean =
         size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
 
-    private companion object {
+    companion object {
         const val FILE_NAME = "lumi_memories.enc"
         const val KEY_ALIAS = "lumi_companion_memory_v1"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -259,6 +267,101 @@ internal class LumiMemoryStore(context: Context) {
         const val MAX_MEMORIES = 80
         const val MAX_CONTENT_LENGTH = 300
         const val MAX_RETRIEVAL = 4
+
+        fun matchesExplicitMemoryRequest(text: String): Boolean = patterns.any {
+            it.matches(text.trim())
+        }
+
+        fun extractExplicitMemoryContent(text: String): String? {
+            val content = patterns.firstNotNullOfOrNull { pattern ->
+                pattern.matchEntire(text.trim())?.groupValues?.getOrNull(1)
+            }?.trim()?.trimEnd('.', '!', '?') ?: return null
+            if (content.length !in 4..MAX_CONTENT_LENGTH) return null
+            val normalized = content.lowercase(Locale.ROOT)
+            val containsSensitiveData = SENSITIVE_TERMS.any { term ->
+                val normalizedTerm = normalize(term)
+                if (' ' in normalizedTerm) normalized.contains(normalizedTerm)
+                else normalized.split(' ').contains(normalizedTerm)
+            }
+            return content.takeIf { !containsSensitiveData }
+        }
+
+        fun extractForgetQueryText(text: String): String? {
+            val query = forgetPattern.matchEntire(text.trim())?.groupValues?.getOrNull(1)?.trim()
+                ?.trimEnd('.', '!', '?') ?: return null
+            return query.takeIf { it.length >= 3 && it.length <= MAX_CONTENT_LENGTH }
+        }
+
+        fun isForgetAllCommand(text: String): Boolean = forgetAllPattern.matches(text.trim())
+
+        fun upsertMemories(existing: List<LumiMemory>, candidate: LumiMemory): List<LumiMemory> {
+            val key = normalize(candidate.content)
+            val previous = existing.firstOrNull { normalize(it.content) == key }
+            val merged = if (previous == null) existing + candidate
+            else existing.filterNot { it.id == previous.id } + candidate.copy(id = previous.id)
+            return merged.sortedByDescending { it.updatedAt }.take(MAX_MEMORIES)
+        }
+
+        fun forgetMemories(existing: List<LumiMemory>, query: String): List<LumiMemory> {
+            val normalized = normalize(query)
+            if (normalized.isBlank()) return existing
+            return existing.filterNot { memory ->
+                val content = normalize(memory.content)
+                content == normalized || content.contains(normalized) || normalized.contains(content)
+            }
+        }
+
+        fun relevantMemories(
+            memories: List<LumiMemory>,
+            query: String,
+            limit: Int = 4,
+        ): List<LumiMemory> {
+            val asksForMemoryOverview = listOf(
+                "apa yang kamu ingat", "apa saja yang kamu ingat", "ingat tentang aku",
+                "apa yang kamu ketahui tentang aku", "what do you remember",
+            ).any(query.lowercase(Locale.ROOT)::contains)
+            if (asksForMemoryOverview) {
+                return memories.sortedByDescending { it.updatedAt }.take(limit.coerceIn(1, MAX_RETRIEVAL))
+            }
+            val queryTerms = terms(query)
+            if (queryTerms.isEmpty()) return emptyList()
+            val preferredCategory = LumiMemoryCategory.preferredForQuery(query)
+            return memories.mapNotNull { memory ->
+                val memoryTerms = terms(memory.content + " " + memory.category)
+                val overlap = queryTerms.count { it in memoryTerms }
+                val categoryBoost = if (
+                    preferredCategory != null &&
+                    LumiMemoryCategory.fromStored(memory.category) == preferredCategory
+                ) {
+                    1
+                } else {
+                    0
+                }
+                val score = overlap + categoryBoost
+                if (score == 0) null else memory to score
+            }.sortedWith(
+                compareByDescending<Pair<LumiMemory, Int>> { it.second }
+                    .thenByDescending { it.first.updatedAt },
+            ).take(limit.coerceIn(1, MAX_RETRIEVAL)).map { it.first }
+        }
+
+        private val patterns = listOf(
+            Regex("(?i)^\\s*(?:tolong\\s+)?(?:ingat(?:lah)?(?:\\s+bahwa)?|catat(?:lah)?(?:\\s+bahwa)?)\\s*[:,-]?\\s*(.+)$"),
+            Regex("(?i)^\\s*(?:please\\s+)?remember(?:\\s+that)?\\s*[:,-]?\\s*(.+)$"),
+        )
+        private val forgetPattern = Regex(
+            "(?i)^\\s*(?:tolong\\s+)?(?:lupakan|hapus\\s+(?:ingatan|memori)(?:\\s+tentang)?|forget)\\s*[:,-]?\\s*(.+)$",
+        )
+        private val forgetAllPattern = Regex(
+            "(?i)^\\s*(?:tolong\\s+)?(?:hapus semua (?:ingatan|memori)|lupakan semuanya|lupakan semua yang kamu ingat|forget all memories)\\s*[.!?]*$",
+        )
+
+        private fun normalize(value: String): String =
+            value.lowercase(Locale.ROOT).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+
+        private fun terms(value: String): Set<String> =
+            normalize(value).split(' ').filter { it.length >= 3 && it !in STOP_WORDS }.toSet()
+
         val MAGIC = byteArrayOf(0x4c, 0x55, 0x4d, 0x49, 0x45, 0x4e, 0x43, 0x31)
         val SENSITIVE_TERMS = setOf(
             "password", "kata sandi", "pin", "otp", "rekening", "kartu kredit",
@@ -266,8 +369,6 @@ internal class LumiMemoryStore(context: Context) {
             "obat", "medis", "kesehatan", "terapi", "depresi", "agama",
             "keyakinan", "politik", "orientasi seksual",
         )
-        val PROJECT_TERMS = setOf("proyek", "project", "repository", "repo", "aplikasi", "github")
-        val PREFERENCE_TERMS = setOf("aku suka", "saya suka", "favorit", "lebih suka", "preferensi")
         val STOP_WORDS = setOf(
             "yang", "dan", "atau", "untuk", "dari", "dengan", "aku", "saya", "kamu",
             "dia", "ini", "itu", "adalah", "akan", "bisa", "lebih", "the", "and",

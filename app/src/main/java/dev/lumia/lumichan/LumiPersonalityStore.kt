@@ -1,0 +1,125 @@
+package dev.lumia.lumichan
+
+import android.content.Context
+import org.json.JSONObject
+
+/**
+ * Synchronous app-private persistence for personality preferences and the
+ * simulated emotional state. Shared preferences are used because broadcast
+ * receivers must read initiative settings/quiet hours without launching the UI
+ * or waiting for an asynchronous DataStore read.
+ */
+internal class LumiPersonalityStore(context: Context) {
+    private val preferences = context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    @Synchronized
+    fun loadPreferences(): LumiPersonalityPreferences {
+        val defaults = LumiPersonalityPreferences()
+        val initiativeDefaults = defaults.initiative
+        val raw = preferences.getString(KEY_PREFERENCES, null) ?: return defaults
+        return try {
+            val json = JSONObject(raw)
+            val initiative = json.optJSONObject("initiative")
+            val frequency = LumiInitiativeFrequency.entries.firstOrNull {
+                it.name == initiative?.optString("frequency")
+            } ?: initiativeDefaults.frequency
+            LumiPersonalityPreferences(
+                genkiIntensity = json.optInt("genki", defaults.genkiIntensity).coerceIn(0, 100),
+                affectionIntensity = json.optInt("affection", defaults.affectionIntensity).coerceIn(0, 100),
+                curiosityIntensity = json.optInt("curiosity", defaults.curiosityIntensity).coerceIn(0, 100),
+                playfulnessIntensity = json.optInt("playfulness", defaults.playfulnessIntensity).coerceIn(0, 100),
+                focusIntensity = json.optInt("focus", defaults.focusIntensity).coerceIn(0, 100),
+                initiative = LumiInitiativePreferences(
+                    enabled = initiative?.optBoolean("enabled", initiativeDefaults.enabled)
+                        ?: initiativeDefaults.enabled,
+                    intensity = (initiative?.optInt("intensity", initiativeDefaults.intensity)
+                        ?: initiativeDefaults.intensity).coerceIn(0, 100),
+                    frequency = frequency,
+                    quietHoursStartMinute = (initiative?.optInt(
+                        "quietStart",
+                        initiativeDefaults.quietHoursStartMinute,
+                    ) ?: initiativeDefaults.quietHoursStartMinute)
+                        .coerceIn(0, LumiInitiativePreferences.MAX_MINUTE_OF_DAY),
+                    quietHoursEndMinute = (initiative?.optInt(
+                        "quietEnd",
+                        initiativeDefaults.quietHoursEndMinute,
+                    ) ?: initiativeDefaults.quietHoursEndMinute)
+                        .coerceIn(0, LumiInitiativePreferences.MAX_MINUTE_OF_DAY),
+                ),
+            )
+        } catch (_: Exception) {
+            defaults
+        }
+    }
+
+    @Synchronized
+    fun savePreferences(preferences: LumiPersonalityPreferences) {
+        val normalized = preferences.normalized()
+        val json = JSONObject()
+            .put("genki", normalized.genkiIntensity)
+            .put("affection", normalized.affectionIntensity)
+            .put("curiosity", normalized.curiosityIntensity)
+            .put("playfulness", normalized.playfulnessIntensity)
+            .put("focus", normalized.focusIntensity)
+            .put(
+                "initiative",
+                JSONObject()
+                    .put("enabled", normalized.initiative.enabled)
+                    .put("intensity", normalized.initiative.intensity)
+                    .put("frequency", normalized.initiative.frequency.name)
+                    .put("quietStart", normalized.initiative.quietHoursStartMinute)
+                    .put("quietEnd", normalized.initiative.quietHoursEndMinute),
+            )
+        val saved = this.preferences.edit()
+            .putString(KEY_PREFERENCES, json.toString())
+            .commit()
+        check(saved) { "Preferensi kepribadian Lumi tidak dapat disimpan." }
+    }
+
+    @Synchronized
+    fun loadState(): LumiEmotionalState {
+        val defaults = LumiEmotionalState()
+        val raw = preferences.getString(KEY_STATE, null) ?: return defaults
+        return try {
+            val json = JSONObject(raw)
+            LumiEmotionalState.restored(
+                behaviorName = json.optString("behavior").takeIf { it.isNotBlank() },
+                energy = json.optDouble("energy", defaults.energy).toFloat(),
+                affection = json.optDouble("affection", defaults.affection).toFloat(),
+                curiosity = json.optDouble("curiosity", defaults.curiosity).toFloat(),
+                playfulness = json.optDouble("playfulness", defaults.playfulness).toFloat(),
+                focus = json.optDouble("focus", defaults.focus).toFloat(),
+                initiative = json.optDouble("initiative", defaults.initiative).toFloat(),
+                turnsInMode = json.optInt("turnsInMode", defaults.turnsInMode),
+                updatedAtMillis = json.optLong("updatedAtMillis", defaults.updatedAtMillis),
+            )
+        } catch (_: Exception) {
+            defaults
+        }
+    }
+
+    @Synchronized
+    fun saveState(state: LumiEmotionalState) {
+        val json = JSONObject()
+            .put("behavior", state.behavior.name)
+            .put("energy", state.energy)
+            .put("affection", state.affection)
+            .put("curiosity", state.curiosity)
+            .put("playfulness", state.playfulness)
+            .put("focus", state.focus)
+            .put("initiative", state.initiative)
+            .put("turnsInMode", state.turnsInMode)
+            .put("updatedAtMillis", state.updatedAtMillis)
+        val saved = preferences.edit()
+            .putString(KEY_STATE, json.toString())
+            .commit()
+        check(saved) { "State perilaku Lumi tidak dapat disimpan." }
+    }
+
+    private companion object {
+        const val PREFS_NAME = "lumi_personality"
+        const val KEY_PREFERENCES = "preferences_v1"
+        const val KEY_STATE = "emotional_state_v1"
+    }
+}

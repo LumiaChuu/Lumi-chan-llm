@@ -6,6 +6,21 @@ internal object RelationshipEngine {
     private const val MILESTONE_INCREMENT = 3
     private const val CORRECTION_INCREMENT = 0
 
+    private val meaningfulSignal = Regex(
+        """\b(?:terima\s+kasih|makasih|thanks|thank\s+you|sayang(?:\s+kamu)?|kangen|rindu|cinta(?:\s+kamu)?|aku\s+(?:nyaman|percaya|sedih|capek|lelah|khawatir|takut|bahagia|bangga)|berhasil|lulus|menang|akhirnya\s+(?:bisa|jadi)|peluk(?:an)?|maaf(?:kan)?\s+aku)\b|\bingat(?:lah)?\s*:""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Message volume alone never counts; only explicit emotional, appreciative,
+     * achievement, or memory-sharing signals count as meaningful interactions.
+     */
+    fun isMeaningfulInteraction(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.length < 3) return false
+        return meaningfulSignal.containsMatchIn(trimmed)
+    }
+
     fun apply(
         profile: RelationshipProfile,
         event: RelationshipEvent,

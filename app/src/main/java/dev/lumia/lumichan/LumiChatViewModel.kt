@@ -53,6 +53,8 @@ data class ChatUiState(
     val models: List<ModelEntry> = emptyList(),
     val memories: List<LumiMemory> = emptyList(),
     val mood: LumiMoodState = LumiMoodState(),
+    val personality: LumiPersonalityPreferences = LumiPersonalityPreferences(),
+    val behaviorState: LumiEmotionalState = LumiEmotionalState(),
     val reminders: List<LumiReminder> = emptyList(),
     val cloudConfigured: Boolean = false,
     val cloudApiSaving: Boolean = false,
@@ -65,6 +67,7 @@ data class ChatUiState(
 )
 
 internal const val MAX_GENERATION_TOKENS = 512
+private const val MEMORY_MILESTONE_PREFIX = "memory-"
 private const val IMPORT_BUFFER_BYTES = 128 * 1024
 private const val FREE_SPACE_MARGIN_BYTES = 64L * 1024 * 1024
 
@@ -96,9 +99,16 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private val cloudApiKeyStore = CloudApiKeyStore(appContext)
     private val reminderStore = LumiReminderStore(appContext)
     private val androidAssistant = LumiAndroidAssistant(appContext)
+    private val personalityStore = LumiPersonalityStore(appContext)
+    private val initiativeStore = LumiInitiativeStore(appContext)
+    private val relationshipStore = LumiRelationshipStore(appContext)
     private var cloudConfig: CloudApiConfig? = null
     private var cloudEngine: CloudLlmEngine? = null
     private var savedMemories: List<LumiMemory> = emptyList()
+    private var relationshipProfile: RelationshipProfile = RelationshipProfile()
+    private var initiativeSnapshot: LumiInitiativeSnapshot = LumiInitiativeSnapshot()
+    @Volatile
+    private var stateLoaded = false
     private val runtime: LocalLlmEngine? = runCatching { LlamaCppEngine(appContext) }.getOrNull()
 
     private val _uiState = MutableStateFlow(
@@ -141,14 +151,46 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
         val now = System.currentTimeMillis()
         val nextMood = LumiEmotionEngine.analyze(prompt, snapshot.mood, now)
-        _uiState.update { it.copy(mood = nextMood) }
-        viewModelScope.launch { persistMood(nextMood) }
+        val nextBehaviorState = LumiBehaviorEngine.transition(
+            previous = snapshot.behaviorState,
+            context = LumiBehaviorContext(
+                userText = prompt,
+                recentMessages = snapshot.messages.takeLast(6).map { it.text },
+                hasProjectMemory = savedMemories.any {
+                    it.category == LumiMemoryCategory.CONTEXTUAL.key
+                },
+                hasRelationshipMemory = relationshipProfile.meaningfulInteractions > 0 ||
+                    savedMemories.any { it.category == LumiMemoryCategory.RELATIONSHIP.key },
+                mood = nextMood,
+                nowMillis = now,
+            ),
+            prefs = snapshot.personality,
+        )
+        _uiState.update {
+            it.copy(
+                mood = nextMood,
+                behaviorState = nextBehaviorState,
+            )
+        }
+        viewModelScope.launch {
+            persistMood(nextMood)
+            try {
+                withContext(Dispatchers.IO) { personalityStore.saveState(nextBehaviorState) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Behavior state save failed", error = e)
+            }
+        }
 
         val command = LumiCommandParser.parse(prompt, now)
         if (command != null) {
+            recordInitiativeTurn(prompt, now)
             handleCommand(prompt, command)
             return
         }
+        applyMeaningfulInteraction(prompt, now)
+        recordInitiativeTurn(prompt, now)
 
         val engine: LocalLlmEngine? = if (snapshot.useCloudApi) cloudEngine else runtime
         if (engine == null || !snapshot.isModelReady) {
@@ -186,9 +228,12 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     return@launch
                 }
                 val memoryContextPrompt = LumiContextBuilder.buildUserPrompt(
-                    prompt,
-                    memoryStore.relevant(savedMemories, prompt),
-                    nextMood,
+                    message = prompt,
+                    memories = memoryStore.relevant(savedMemories, prompt),
+                    mood = nextMood,
+                    behavior = _uiState.value.behaviorState,
+                    personality = _uiState.value.personality,
+                    relationship = relationshipProfile,
                 )
                 val contextualPrompt = when {
                     snapshot.useCloudApi ->
@@ -350,11 +395,180 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun applyMeaningfulInteraction(prompt: String, nowMillis: Long) {
+        if (!RelationshipEngine.isMeaningfulInteraction(prompt)) return
+        // Explicit memory requests are counted once when the memory is saved.
+        if (LumiMemoryStore.matchesExplicitMemoryRequest(prompt)) return
+        val updated = RelationshipEngine.apply(
+            relationshipProfile,
+            RelationshipEvent.MeaningfulInteraction,
+            nowMillis,
+        )
+        if (updated == relationshipProfile) return
+        relationshipProfile = updated
+        initiativeSnapshot = initiativeSnapshot.copy(hasRelationshipMemory = true)
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { relationshipStore.save(updated) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Relationship save failed", error = e)
+            }
+        }
+    }
+
+    private fun recordInitiativeTurn(prompt: String, nowMillis: Long) {
+        val state = _uiState.value
+        val cleanedPrompt = prompt.replace(Regex("\\s+"), " ").trim().take(80)
+        val updated = initiativeSnapshot.copy(
+            lastChatAtMillis = nowMillis,
+            conversationTopic = cleanedPrompt.takeIf { it.isNotBlank() },
+            projectTopic = deriveProjectTopic(savedMemories),
+            hasProjectMemory = savedMemories.any {
+                it.category == LumiMemoryCategory.CONTEXTUAL.key
+            },
+            hasRelationshipMemory = relationshipProfile.meaningfulInteractions > 0 ||
+                savedMemories.any { it.category == LumiMemoryCategory.RELATIONSHIP.key },
+        )
+        initiativeSnapshot = updated
+        viewModelScope.launch {
+            refreshInitiative(state.personality, state.behaviorState, updated, nowMillis)
+        }
+    }
+
+    private fun deriveProjectTopic(memories: List<LumiMemory>): String? = memories
+        .asSequence()
+        .filter { LumiMemoryCategory.fromStored(it.category) == LumiMemoryCategory.CONTEXTUAL }
+        .map { it.content.replace(Regex("\\s+"), " ").trim().take(60) }
+        .firstOrNull { it.isNotBlank() }
+
+    private suspend fun refreshInitiative(
+        personality: LumiPersonalityPreferences,
+        behaviorState: LumiEmotionalState,
+        snapshot: LumiInitiativeSnapshot,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        try {
+            withContext(Dispatchers.IO) {
+                LumiInitiativeScheduler.refresh(
+                    appContext,
+                    personality,
+                    behaviorState,
+                    snapshot,
+                    nowMillis,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LumiDiagnostics.record(appContext, "Initiative schedule failed", error = e)
+        }
+    }
+
+    private suspend fun refreshInitiativeFromState(nowMillis: Long = System.currentTimeMillis()) {
+        val state = _uiState.value
+        refreshInitiative(state.personality, state.behaviorState, initiativeSnapshot, nowMillis)
+    }
+
+    private suspend fun updateRelationshipForMemoryChanges(
+        removedMemoryIds: Set<String> = emptySet(),
+        clearMemoryMilestones: Boolean = false,
+        addedMemory: LumiMemory? = null,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        var updated = relationshipProfile
+        if (clearMemoryMilestones) {
+            val remaining = updated.milestones.filterNot { it.id.startsWith(MEMORY_MILESTONE_PREFIX) }
+            if (remaining.size != updated.milestones.size) {
+                updated = updated.copy(
+                    milestones = remaining,
+                    updatedAtEpochMillis = maxOf(updated.updatedAtEpochMillis, nowMillis),
+                )
+            }
+        } else if (removedMemoryIds.isNotEmpty()) {
+            val removedMilestoneIds = removedMemoryIds
+                .map { "$MEMORY_MILESTONE_PREFIX$it" }
+                .toSet()
+            val remaining = updated.milestones.filterNot { it.id in removedMilestoneIds }
+            if (remaining.size != updated.milestones.size) {
+                updated = updated.copy(
+                    milestones = remaining,
+                    updatedAtEpochMillis = maxOf(updated.updatedAtEpochMillis, nowMillis),
+                )
+            }
+        }
+        if (addedMemory != null) {
+            updated = RelationshipEngine.apply(
+                updated,
+                RelationshipEvent.MeaningfulInteraction,
+                nowMillis,
+            )
+            if (
+                LumiMemoryCategory.fromStored(addedMemory.category) == LumiMemoryCategory.EPISODIC &&
+                LumiInitiativeEngine.isAchievementMemory(addedMemory.content)
+            ) {
+                val title = addedMemory.content
+                    .replace(Regex("[\\r\\n\\u0000-\\u001f]+"), " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                    .take(RelationshipMilestone.MAX_TITLE_LENGTH)
+                if (title.isNotBlank()) {
+                    updated = RelationshipEngine.apply(
+                        updated,
+                        RelationshipEvent.MilestoneRecorded(
+                            RelationshipMilestone(
+                                id = "$MEMORY_MILESTONE_PREFIX${addedMemory.id}",
+                                title = title,
+                                occurredAtEpochMillis = nowMillis,
+                            ),
+                        ),
+                        nowMillis,
+                    )
+                }
+            }
+        }
+        if (updated == relationshipProfile) return
+        relationshipProfile = updated
+        try {
+            withContext(Dispatchers.IO) { relationshipStore.save(updated) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LumiDiagnostics.record(appContext, "Relationship save failed", error = e)
+        }
+    }
+
+    private fun updateInitiativeSnapshotFromMemories(addedMemory: LumiMemory? = null) {
+        val projectTopic = deriveProjectTopic(savedMemories)
+        val pendingMilestone = addedMemory
+            ?.takeIf {
+                LumiMemoryCategory.fromStored(it.category) == LumiMemoryCategory.EPISODIC &&
+                    LumiInitiativeEngine.isAchievementMemory(it.content)
+            }
+            ?.content
+            ?.replace(Regex("\\s+"), " ")
+            ?.trim()
+            ?.take(60)
+            ?.takeIf { it.isNotBlank() }
+            ?: initiativeSnapshot.pendingMilestoneTitle
+        initiativeSnapshot = initiativeSnapshot.copy(
+            projectTopic = projectTopic,
+            pendingMilestoneTitle = pendingMilestone,
+            hasProjectMemory = savedMemories.any {
+                it.category == LumiMemoryCategory.CONTEXTUAL.key
+            },
+            hasRelationshipMemory = relationshipProfile.meaningfulInteractions > 0 ||
+                savedMemories.any { it.category == LumiMemoryCategory.RELATIONSHIP.key },
+        )
+    }
+
     private suspend fun updateMemoryForPrompt(prompt: String): String? {
         val forgetAll = memoryStore.isForgetAllRequest(prompt)
         val forgetQuery = memoryStore.extractForgetQuery(prompt)
         val rememberRequest = memoryStore.isExplicitMemoryRequest(prompt)
         if (!forgetAll && forgetQuery == null && !rememberRequest) return null
+        val now = System.currentTimeMillis()
 
         return try {
             when {
@@ -362,15 +576,25 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     memoryStore.save(emptyList())
                     savedMemories = emptyList()
                     _uiState.update { it.copy(memories = emptyList()) }
+                    updateRelationshipForMemoryChanges(clearMemoryMilestones = true, nowMillis = now)
+                    updateInitiativeSnapshotFromMemories()
+                    refreshInitiativeFromState(now)
                     "Siap, semua memori yang tersimpan sudah aku hapus. 🌸"
                 }
                 forgetQuery != null -> {
-                    val updated = memoryStore.forget(savedMemories, forgetQuery)
-                    val removedCount = savedMemories.size - updated.size
+                    val previous = savedMemories
+                    val updated = memoryStore.forget(previous, forgetQuery)
+                    val removedIds = previous.map { it.id }.toSet() - updated.map { it.id }.toSet()
                     memoryStore.save(updated)
                     savedMemories = updated
                     _uiState.update { it.copy(memories = updated) }
-                    if (removedCount > 0) "Sudah aku lupakan, ya. ✨"
+                    updateRelationshipForMemoryChanges(
+                        removedMemoryIds = removedIds,
+                        nowMillis = now,
+                    )
+                    updateInitiativeSnapshotFromMemories()
+                    refreshInitiativeFromState(now)
+                    if (removedIds.isNotEmpty()) "Sudah aku lupakan, ya. ✨"
                     else "Aku tidak menemukan memori tentang itu, jadi tidak ada yang perlu dihapus."
                 }
                 rememberRequest -> {
@@ -379,9 +603,15 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         "Aku tidak menyimpan catatan itu karena isinya terlalu panjang atau termasuk informasi sensitif. Aku tetap bisa membahasnya di percakapan ini."
                     } else {
                         val updated = memoryStore.upsert(savedMemories, candidate)
+                        val stored = updated.firstOrNull {
+                            it.id == candidate.id || it.content == candidate.content
+                        } ?: candidate
                         memoryStore.save(updated)
                         savedMemories = updated
                         _uiState.update { it.copy(memories = updated) }
+                        updateRelationshipForMemoryChanges(addedMemory = stored, nowMillis = now)
+                        updateInitiativeSnapshotFromMemories(addedMemory = stored)
+                        refreshInitiativeFromState(now)
                         "Siap, aku simpan sebagai memori supaya bisa mengingatnya di obrolan berikutnya. 🌸"
                     }
                 }
@@ -402,10 +632,16 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         if (_uiState.value.isBusy || _uiState.value.isGenerating) return
         viewModelScope.launch {
             try {
+                val removed = savedMemories.filter { it.id == memoryId }.map { it.id }.toSet()
                 val updated = savedMemories.filterNot { it.id == memoryId }
                 memoryStore.save(updated)
                 savedMemories = updated
                 _uiState.update { it.copy(memories = updated, status = "Memori dihapus", statusIsError = false) }
+                updateRelationshipForMemoryChanges(removedMemoryIds = removed)
+                updateInitiativeSnapshotFromMemories()
+                refreshInitiativeFromState()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 LumiDiagnostics.record(appContext, "Memory delete failed", error = e)
                 _uiState.update { it.copy(status = "Gagal menghapus memori", statusIsError = true) }
@@ -420,11 +656,51 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 memoryStore.save(emptyList())
                 savedMemories = emptyList()
                 _uiState.update { it.copy(memories = emptyList(), status = "Semua memori dihapus", statusIsError = false) }
+                updateRelationshipForMemoryChanges(clearMemoryMilestones = true)
+                updateInitiativeSnapshotFromMemories()
+                refreshInitiativeFromState()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 LumiDiagnostics.record(appContext, "Memory clear failed", error = e)
                 _uiState.update { it.copy(status = "Gagal menghapus semua memori", statusIsError = true) }
             }
         }
+    }
+
+    fun savePersonalityPreferences(preferences: LumiPersonalityPreferences) {
+        val snapshot = _uiState.value
+        if (snapshot.isBusy || snapshot.isGenerating) return
+        val normalized = preferences.normalized()
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { personalityStore.savePreferences(normalized) }
+                _uiState.update {
+                    it.copy(
+                        personality = normalized,
+                        status = "Kepribadian & inisiatif Lumi diperbarui ♡",
+                        statusIsError = false,
+                    )
+                }
+                refreshInitiativeFromState()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Personality preference save failed", error = e)
+                _uiState.update {
+                    it.copy(
+                        status = "Gagal menyimpan preferensi kepribadian Lumi",
+                        statusIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Re-evaluates initiative scheduling, for example after notification permission changes. */
+    fun refreshInitiativeSchedule() {
+        if (!stateLoaded) return
+        viewModelScope.launch { refreshInitiativeFromState() }
     }
 
     fun stopGeneration() {
@@ -1163,6 +1439,28 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         savedMemories = runCatching { memoryStore.load() }
             .onFailure { LumiDiagnostics.record(appContext, "Memory load failed", error = it) }
             .getOrDefault(emptyList())
+        relationshipProfile = runCatching {
+            withContext(Dispatchers.IO) { relationshipStore.load() }
+        }
+            .onFailure { LumiDiagnostics.record(appContext, "Relationship memory load failed", error = it) }
+            .getOrDefault(RelationshipProfile())
+        val loadedPersonality = runCatching { personalityStore.loadPreferences() }
+            .onFailure { LumiDiagnostics.record(appContext, "Personality preference load failed", error = it) }
+            .getOrDefault(LumiPersonalityPreferences())
+        val loadedBehavior = runCatching { personalityStore.loadState() }
+            .onFailure { LumiDiagnostics.record(appContext, "Behavior state load failed", error = it) }
+            .getOrDefault(LumiEmotionalState())
+        initiativeSnapshot = runCatching { initiativeStore.loadSnapshot() }
+            .onFailure { LumiDiagnostics.record(appContext, "Initiative context load failed", error = it) }
+            .getOrDefault(LumiInitiativeSnapshot())
+            .copy(
+                projectTopic = deriveProjectTopic(savedMemories),
+                hasProjectMemory = savedMemories.any {
+                    it.category == LumiMemoryCategory.CONTEXTUAL.key
+                },
+                hasRelationshipMemory = relationshipProfile.meaningfulInteractions > 0 ||
+                    savedMemories.any { it.category == LumiMemoryCategory.RELATIONSHIP.key },
+            )
         val restoredMessages = runCatching { chatHistoryStore.load() }
             .onFailure { LumiDiagnostics.record(appContext, "Chat history load failed", error = it) }
             .getOrDefault(emptyList())
@@ -1185,7 +1483,23 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 memories = savedMemories,
                 messages = restoredMessages.ifEmpty { listOf(greetingMessage()) },
                 reminders = restoredReminders,
+                personality = loadedPersonality,
+                behaviorState = loadedBehavior,
             )
+        }
+        stateLoaded = true
+        runCatching {
+            withContext(Dispatchers.IO) {
+                LumiInitiativeScheduler.refresh(
+                    appContext,
+                    loadedPersonality,
+                    loadedBehavior,
+                    initiativeSnapshot,
+                    nowMillis,
+                )
+            }
+        }.onFailure {
+            LumiDiagnostics.record(appContext, "Initiative schedule failed", error = it)
         }
         val prefs = readPrefs()
         val restoredMood = LumiEmotionEngine.restore(
