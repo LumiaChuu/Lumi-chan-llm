@@ -742,7 +742,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                                     border = BorderStroke(1.dp, LumiBorder),
                                 ) {
                                     Text(
-                                        text = displayText,
+                                        text = message.text,
                                         modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
                                         color = TextDark,
                                         fontSize = 14.sp,
@@ -773,7 +773,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                                     .padding(horizontal = 13.dp, vertical = 10.dp),
                             ) {
                                 Text(
-                                    text = displayText,
+                                    text = message.text,
                                     color = Color.White,
                                     fontSize = 14.sp,
                                     lineHeight = 20.sp,

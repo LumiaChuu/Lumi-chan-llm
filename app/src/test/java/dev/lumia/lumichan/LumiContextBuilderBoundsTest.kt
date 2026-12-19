@@ -1,6 +1,7 @@
 package dev.lumia.lumichan
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,10 +14,10 @@ class LumiContextBuilderBoundsTest {
         }
         val result = LumiConversationContextBuilder.buildUserPrompt(history, "Terbaru")
         // Should only include last 6 messages (indices 5-10)
-        assertFalse(result.contains("Pesan ke-1"))
-        assertFalse(result.contains("Pesan ke-2"))
-        assertFalse(result.contains("Pesan ke-3"))
-        assertFalse(result.contains("Pesan ke-4"))
+        assertFalse(Regex("(?m)^Pengguna: Pesan ke-1$").containsMatchIn(result))
+        assertFalse(Regex("(?m)^Lumi: Pesan ke-2$").containsMatchIn(result))
+        assertFalse(Regex("(?m)^Pengguna: Pesan ke-3$").containsMatchIn(result))
+        assertFalse(Regex("(?m)^Lumi: Pesan ke-4$").containsMatchIn(result))
         assertTrue(result.contains("Pesan ke-5"))
         assertTrue(result.contains("Pesan ke-10"))
     }

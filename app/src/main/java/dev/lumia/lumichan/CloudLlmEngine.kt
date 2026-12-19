@@ -38,8 +38,18 @@ internal class CloudLlmEngine(
     )
     @Volatile private var systemPrompt: String = initialSystemPrompt
 
-    // Shared connection handle (kept alive between calls)
-    @Volatile private var sharedConnection: HttpURLConnection? = null
+    @Volatile private var activeConnection: HttpURLConnection? = null
+
+    override fun cancelGeneration() {
+        activeConnection?.disconnect()
+    }
+
+    // Cloud requests are stateless; the complete prompt is sent on every request.
+    override suspend fun resetConversation() = Unit
+
+    override suspend fun replaceSystemPrompt(systemPrompt: String) {
+        updateSystemPrompt(systemPrompt)
+    }
 
     fun updateSystemPrompt(prompt: String) {
         require(prompt.isNotBlank())
@@ -57,8 +67,6 @@ internal class CloudLlmEngine(
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         require(maxTokens > 0) { "maxTokens must be greater than zero." }
 
-        var activeConnection: HttpURLConnection? = null
-        var connectionOpened = false
         var httpStatus = 0
         var retryCount = 0
         var chunks = 0
@@ -78,30 +86,19 @@ internal class CloudLlmEngine(
                     .put("max_tokens", maxTokens)
                     .put("stream", true)
 
-                // Reuse an idle keep-alive connection if available
-                var connection: HttpURLConnection? = null
-                synchronized(this) {
-                    connection = sharedConnection
-                    sharedConnection = null
-                }
-
-                if (connection == null) {
-                    connection = (URL(config.chatCompletionsUrl()).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = CONNECT_TIMEOUT_MS
-                        readTimeout = READ_TIMEOUT_MS
-                        doOutput = true
-                        setRequestProperty("Authorization", "Bearer ${config.apiKey}")
-                        setRequestProperty("Content-Type", "application/json")
-                        setRequestProperty("Accept", "text/event-stream")
-                        setRequestProperty("Connection", "keep-alive")
-                    }
-                } else {
-                    // Already connected; just set output + headers
-                    connection.doOutput = true
+                // Each request gets a fresh HttpURLConnection. The JDK handles
+                // underlying socket keep-alive pooling after the response stream closes.
+                val connection = (URL(config.chatCompletionsUrl()).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = CONNECT_TIMEOUT_MS
+                    readTimeout = READ_TIMEOUT_MS
+                    doOutput = true
+                    setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Accept", "text/event-stream")
+                    setRequestProperty("Connection", "keep-alive")
                 }
                 activeConnection = connection
-                connectionOpened = true
 
                 connection.outputStream.use { it.write(body.toString().toByteArray(StandardCharsets.UTF_8)) }
 
@@ -175,28 +172,17 @@ internal class CloudLlmEngine(
                 close(error)
             } finally {
                 val conn = activeConnection
-                // Return connection to pool for reuse if still healthy
-                if (conn != null && httpStatus in 200..299 && conn.responseCode in 200..299) {
-                    // Ensure we read to end; already done above. Just keep for next call.
-                    synchronized(this) {
-                        if (sharedConnection == null) {
-                            sharedConnection = conn
-                        } else {
-                            conn.disconnect()
-                        }
-                    }
-                } else {
-                    conn?.disconnect()
-                }
-                activeConnection = null
+                // A fully consumed response can return its socket to the JDK keep-alive
+                // pool. Disconnect only failed/incomplete requests.
+                if (httpStatus !in 200..299) conn?.disconnect()
+                if (activeConnection === conn) activeConnection = null
             }
         }
 
         awaitClose {
             worker.cancel()
             // On explicit cancel or timeout, discard pooled connection to force fresh handshake
-            val conn = activeConnection ?: (synchronized(this) { sharedConnection?.also { sharedConnection = null } })
-            conn?.disconnect()
+            activeConnection?.disconnect()
         }
     }
 
