@@ -17,6 +17,8 @@ import dev.lumia.lumichan.data.lumiDataStore
 import dev.lumia.lumichan.gguf.GgufValidator
 import dev.lumia.lumichan.gguf.ModelMemoryGuard
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -79,6 +81,17 @@ private const val FREE_SPACE_MARGIN_BYTES = 64L * 1024 * 1024
 private const val STREAM_UI_THROTTLE_MS = 40L
 
 internal const val DEFAULT_SYSTEM_PROMPT = LumiPersona.SYSTEM_PROMPT
+
+private data class StartupLoadResult(
+    val memories: List<LumiMemory>,
+    val relationship: RelationshipProfile,
+    val personality: LumiPersonalityPreferences,
+    val behavior: LumiEmotionalState,
+    val initiative: LumiInitiativeSnapshot,
+    val restoredMessages: List<ChatMessage>,
+    val historyRecoveryError: String?,
+    val reminders: List<LumiReminder>,
+)
 
 internal fun greetingMessage(): ChatMessage = ChatMessage(
     id = UUID.randomUUID().toString(),
@@ -1797,56 +1810,85 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun initialize() {
-        withContext(Dispatchers.IO) { storage.cleanupStaleParts() }
-        savedMemories = runCatching { memoryStore.load() }
-            .onFailure { LumiDiagnostics.record(appContext, "Memory load failed", error = it) }
-            .getOrDefault(emptyList())
-        relationshipProfile = runCatching {
-            withContext(Dispatchers.IO) { relationshipStore.load() }
-        }
-            .onFailure { LumiDiagnostics.record(appContext, "Relationship memory load failed", error = it) }
-            .getOrDefault(RelationshipProfile())
-        val loadedPersonality = runCatching {
-            withContext(Dispatchers.IO) { personalityStore.loadPreferences() }
-        }
-            .onFailure { LumiDiagnostics.record(appContext, "Personality preference load failed", error = it) }
-            .getOrDefault(LumiPersonalityPreferences())
-        val loadedBehavior = runCatching {
-            withContext(Dispatchers.IO) { personalityStore.loadState() }
-        }
-            .onFailure { LumiDiagnostics.record(appContext, "Behavior state load failed", error = it) }
-            .getOrDefault(LumiEmotionalState())
-        initiativeSnapshot = runCatching {
-            withContext(Dispatchers.IO) { initiativeStore.loadSnapshot() }
-        }
-            .onFailure { LumiDiagnostics.record(appContext, "Initiative context load failed", error = it) }
-            .getOrDefault(LumiInitiativeSnapshot())
-            .copy(
-                projectTopic = deriveProjectTopic(savedMemories),
-                hasProjectMemory = savedMemories.any {
-                    it.category == LumiMemoryCategory.CONTEXTUAL.key
-                },
-                hasRelationshipMemory = relationshipProfile.meaningfulInteractions > 0 ||
-                    savedMemories.any { it.category == LumiMemoryCategory.RELATIONSHIP.key },
+        // These stores are independent. Load them concurrently so cold startup
+        // does not pay the sum of several unrelated disk/Keystore round trips.
+        val startup = coroutineScope {
+            val cleanup = async(Dispatchers.IO) { storage.cleanupStaleParts() }
+            val memories = async(Dispatchers.IO) {
+                runCatching { memoryStore.load() }
+                    .onFailure { LumiDiagnostics.record(appContext, "Memory load failed", error = it) }
+                    .getOrDefault(emptyList())
+            }
+            val relationship = async(Dispatchers.IO) {
+                runCatching { relationshipStore.load() }
+                    .onFailure { LumiDiagnostics.record(appContext, "Relationship memory load failed", error = it) }
+                    .getOrDefault(RelationshipProfile())
+            }
+            val personality = async(Dispatchers.IO) {
+                runCatching { personalityStore.loadPreferences() }
+                    .onFailure { LumiDiagnostics.record(appContext, "Personality preference load failed", error = it) }
+                    .getOrDefault(LumiPersonalityPreferences())
+            }
+            val behavior = async(Dispatchers.IO) {
+                runCatching { personalityStore.loadState() }
+                    .onFailure { LumiDiagnostics.record(appContext, "Behavior state load failed", error = it) }
+                    .getOrDefault(LumiEmotionalState())
+            }
+            val initiative = async(Dispatchers.IO) {
+                runCatching { initiativeStore.loadSnapshot() }
+                    .onFailure { LumiDiagnostics.record(appContext, "Initiative context load failed", error = it) }
+                    .getOrDefault(LumiInitiativeSnapshot())
+            }
+            val history = async(Dispatchers.IO) {
+                try {
+                    chatHistoryStore.load() to null
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    LumiDiagnostics.record(appContext, "Chat history load failed", error = error)
+                    emptyList<ChatMessage>() to (error.message ?: error.javaClass.simpleName)
+                }
+            }
+            val reminders = async(Dispatchers.IO) {
+                runCatching { reminderStore.loadAll() }
+                    .onFailure { LumiDiagnostics.record(appContext, "Reminder load failed", error = it) }
+                    .getOrDefault(emptyList())
+            }
+
+            // Cleanup is still completed before model discovery; each store keeps
+            // its previous fallback behavior if its own read fails.
+            cleanup.await()
+            val historyResult = history.await()
+            StartupLoadResult(
+                memories = memories.await(),
+                relationship = relationship.await(),
+                personality = personality.await(),
+                behavior = behavior.await(),
+                initiative = initiative.await(),
+                restoredMessages = historyResult.first,
+                historyRecoveryError = historyResult.second,
+                reminders = reminders.await(),
             )
-        var historyRecoveryError: String? = null
-        val restoredMessages = try {
-            chatHistoryStore.load()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            historyRecoveryError = error.message ?: error.javaClass.simpleName
-            LumiDiagnostics.record(appContext, "Chat history load failed", error = error)
-            emptyList()
         }
+
+        savedMemories = startup.memories
+        relationshipProfile = startup.relationship
+        val loadedPersonality = startup.personality
+        val loadedBehavior = startup.behavior
+        val restoredMessages = startup.restoredMessages
+        val historyRecoveryError = startup.historyRecoveryError
+        val loadedReminders = startup.reminders
+        initiativeSnapshot = startup.initiative.copy(
+            projectTopic = deriveProjectTopic(savedMemories),
+            hasProjectMemory = savedMemories.any {
+                it.category == LumiMemoryCategory.CONTEXTUAL.key
+            },
+            hasRelationshipMemory = relationshipProfile.meaningfulInteractions > 0 ||
+                savedMemories.any { it.category == LumiMemoryCategory.RELATIONSHIP.key },
+        )
         restoreHistoryOnNextPrompt = historyRecoveryError == null &&
             restoredMessages.any { it.fromUser }
         val nowMillis = System.currentTimeMillis()
-        val loadedReminders = runCatching {
-            withContext(Dispatchers.IO) { reminderStore.loadAll() }
-        }
-            .onFailure { LumiDiagnostics.record(appContext, "Reminder load failed", error = it) }
-            .getOrDefault(emptyList())
         val restoredReminders = loadedReminders.filter { it.triggerAtMillis > nowMillis }
         if (restoredReminders.size != loadedReminders.size) {
             runCatching {
