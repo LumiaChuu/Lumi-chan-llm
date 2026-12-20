@@ -15,7 +15,7 @@ Mencegah runtime menganggap avatar siap hanya karena folder atau gambar preview 
 - path harus relatif terhadap satu root paket, tanpa path absolut, drive Windows, separator backslash, segmen kosong, `.`, atau `..`;
 - file dengan ekstensi salah, hilang, atau berukuran nol ditolak.
 
-Akses file diabstraksikan melalui `LumiAvatarModelFileAccess`. Implementasi Android mendatang harus mengikat akses tersebut ke direktori privat paket model yang sama dan tidak boleh menerima path absolut dari manifest.
+Akses file diabstraksikan melalui `LumiAvatarModelFileAccess`. Implementasi Android mendatang harus mengikat akses tersebut ke direktori privat paket model yang sama, tidak boleh menerima path absolut dari manifest, dan harus memastikan hasil resolusi file (termasuk symlink) tetap berada di dalam root paket.
 
 ## Batasan yang disengaja
 
