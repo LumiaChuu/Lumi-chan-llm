@@ -30,7 +30,7 @@ enum class LumiAvatarModelPackageIssueCode {
 
 data class LumiAvatarModelPackageIssue(
     val code: LumiAvatarModelPackageIssueCode,
-    /** Package-relative path only; never an absolute device path. */
+    /** Safe package-relative path only; untrusted paths are never echoed. */
     val relativePath: String? = null,
 )
 
@@ -68,9 +68,9 @@ object LumiAvatarModelPackageValidator {
 
         requiredFiles.forEach { (path, expectedExtension) ->
             if (!isSafePackageRelativePath(path)) {
+                // Do not echo untrusted input: it may contain an absolute device path.
                 issues += LumiAvatarModelPackageIssue(
                     LumiAvatarModelPackageIssueCode.INVALID_PATH,
-                    path,
                 )
                 return@forEach
             }
@@ -103,7 +103,7 @@ object LumiAvatarModelPackageValidator {
     }
 
     private fun isSafePackageRelativePath(path: String): Boolean {
-        if (path.isBlank() || path.startsWith('/') || '\\' in path || '\u0000' in path) {
+        if (path.isBlank() || path.startsWith('/') || '\\\\' in path || '\\u0000' in path) {
             return false
         }
         if (Regex("^[A-Za-z]:").containsMatchIn(path)) return false
