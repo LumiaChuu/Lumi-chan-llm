@@ -11,8 +11,26 @@ class LumiReminderReceiver : BroadcastReceiver() {
         val message = intent.getStringExtra(LumiReminderScheduler.EXTRA_MESSAGE)
             ?.takeIf { it.isNotBlank() }
             ?: "Pengingat dari Lumi"
+        // Do not consume a reminder until Android confirms that the notification
+        // was posted. If notification permission is revoked, keep the persisted
+        // reminder so rescheduleAll() can retry when the app next re-arms alarms.
+        val posted = LumiNotificationHelper.showReminder(context, id, message)
+        if (!posted) {
+            LumiDiagnostics.record(
+                context.applicationContext,
+                "Reminder notification was not posted; reminder retained",
+            )
+            return
+        }
+
         runCatching { LumiReminderStore(context).remove(id) }
-        LumiNotificationHelper.showReminder(context, id, message)
+            .onFailure {
+                LumiDiagnostics.record(
+                    context.applicationContext,
+                    "Posted reminder could not be removed from storage",
+                    error = it,
+                )
+            }
         scheduleReminderFollowUp(context, message)
     }
 
