@@ -16,6 +16,8 @@ import dev.lumia.lumichan.data.ModelStorage
 import dev.lumia.lumichan.data.lumiDataStore
 import dev.lumia.lumichan.gguf.GgufValidator
 import dev.lumia.lumichan.gguf.ModelMemoryGuard
+import dev.lumia.lumichan.avatar.LumiAvatarExpressionMapper
+import dev.lumia.lumichan.avatar.LumiAvatarSemanticState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -61,6 +63,9 @@ data class ChatUiState(
     val models: List<ModelEntry> = emptyList(),
     val memories: List<LumiMemory> = emptyList(),
     val mood: LumiMoodState = LumiMoodState(),
+    /** Derived presentation state; never persisted separately from the source mood. */
+    val avatarState: LumiAvatarSemanticState
+        get() = LumiAvatarExpressionMapper.fromMood(mood),
     val personality: LumiPersonalityPreferences = LumiPersonalityPreferences(),
     val behaviorState: LumiEmotionalState = LumiEmotionalState(),
     val reminders: List<LumiReminder> = emptyList(),
