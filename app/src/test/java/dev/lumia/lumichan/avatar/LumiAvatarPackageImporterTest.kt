@@ -18,13 +18,13 @@ class LumiAvatarPackageImporterTest {
         try {
             val result = importZip(
                 root,
-                "model/model3.json" to "{}".toByteArray(),
+                "model/model.model3.json" to "{}".toByteArray(),
                 "model/model.moc3" to byteArrayOf(1, 2, 3),
             )
 
-            assertTrue(result is LumiAvatarImportResult.Success)
+            assertTrue("Expected import success, got $result", result is LumiAvatarImportResult.Success)
             val success = result as LumiAvatarImportResult.Success
-            assertEquals("model/model3.json", success.modelManifestPath)
+            assertEquals("model/model.model3.json", success.modelManifestPath)
             assertEquals(2, success.extractedEntries)
             assertEquals(5L, success.totalBytes)
             assertTrue(File(success.packageDirectory, success.modelManifestPath).isFile)
@@ -183,7 +183,7 @@ class LumiAvatarPackageImporterTest {
         result: LumiAvatarImportResult,
         expected: LumiAvatarImportFailure,
     ) {
-        assertTrue(result is LumiAvatarImportResult.Failure)
-        assertEquals(expected, (result as LumiAvatarImportResult.Failure).reason)
+        assertTrue("Expected failure $expected, got $result", result is LumiAvatarImportResult.Failure)
+        assertEquals("Unexpected failure result: $result", expected, (result as LumiAvatarImportResult.Failure).reason)
     }
 }
