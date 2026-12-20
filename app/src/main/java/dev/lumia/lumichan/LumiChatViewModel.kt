@@ -52,6 +52,8 @@ data class ChatUiState(
     val importProgress: Float? = null,
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     val messages: List<ChatMessage> = listOf(greetingMessage()),
+    val historyRecoveryRequired: Boolean = false,
+    val historyRecoveryError: String? = null,
     val models: List<ModelEntry> = emptyList(),
     val memories: List<LumiMemory> = emptyList(),
     val mood: LumiMoodState = LumiMoodState(),
@@ -241,6 +243,18 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     fun sendMessage(text: String) {
         val prompt = text.trim()
         val snapshot = _uiState.value
+        if (!stateLoaded) return
+        if (snapshot.historyRecoveryRequired) {
+            if (prompt.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        status = "Pulihkan riwayat atau mulai chat baru sebelum mengirim pesan.",
+                        statusIsError = true,
+                    )
+                }
+            }
+            return
+        }
         if (prompt.isEmpty() || snapshot.isGenerating || snapshot.isBusy) return
 
         val now = System.currentTimeMillis()
@@ -1464,9 +1478,82 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
      * own context, a loaded model is reloaded (fast for small models, honest for
      * context state); with no loaded model only the UI messages are cleared.
      */
+    fun retryChatHistoryRestore() {
+        val snapshot = _uiState.value
+        if (!snapshot.historyRecoveryRequired || snapshot.isBusy || snapshot.isGenerating) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    status = "Mencoba memulihkan riwayat chat…",
+                    statusIsError = false,
+                )
+            }
+            try {
+                val restoredMessages = chatHistoryStore.load()
+                restoreHistoryOnNextPrompt = restoredMessages.any { it.fromUser }
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        messages = restoredMessages.ifEmpty { listOf(greetingMessage()) },
+                        historyRecoveryRequired = false,
+                        historyRecoveryError = null,
+                        status = if (restoredMessages.isEmpty()) {
+                            "File riwayat terbaca; belum ada percakapan tersimpan."
+                        } else {
+                            "Riwayat chat berhasil dipulihkan ✓"
+                        },
+                        statusIsError = false,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                LumiDiagnostics.record(appContext, "Chat history restore retry failed", error = error)
+                _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        historyRecoveryRequired = true,
+                        historyRecoveryError = error.message ?: error.javaClass.simpleName,
+                        status = "Pemulihan gagal; file riwayat lama tetap dipertahankan.",
+                        statusIsError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun discardUnreadableHistoryAndStartNewChat() {
+        val snapshot = _uiState.value
+        if (!snapshot.historyRecoveryRequired || snapshot.isBusy || snapshot.isGenerating) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    status = "Menyiapkan percakapan baru…",
+                    statusIsError = false,
+                )
+            }
+            val cleared = clearChatHistory(explicitUserReset = true)
+            if (!cleared) {
+                _uiState.update { it.copy(isBusy = false) }
+                return@launch
+            }
+            _uiState.update {
+                it.copy(
+                    isBusy = false,
+                    messages = listOf(greetingMessage()),
+                    status = "Riwayat lama diganti atas permintaanmu.",
+                    statusIsError = false,
+                )
+            }
+            startNewChat()
+        }
+    }
+
     fun startNewChat() {
         val snapshot = _uiState.value
-        if (snapshot.isBusy || snapshot.isGenerating) return
+        if (snapshot.historyRecoveryRequired || snapshot.isBusy || snapshot.isGenerating) return
         if (snapshot.useCloudApi && cloudEngine != null) {
             viewModelScope.launch { clearChatHistory() }
             restoreHistoryOnNextPrompt = false
@@ -1687,10 +1774,18 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 hasRelationshipMemory = relationshipProfile.meaningfulInteractions > 0 ||
                     savedMemories.any { it.category == LumiMemoryCategory.RELATIONSHIP.key },
             )
-        val restoredMessages = runCatching { chatHistoryStore.load() }
-            .onFailure { LumiDiagnostics.record(appContext, "Chat history load failed", error = it) }
-            .getOrDefault(emptyList())
-        restoreHistoryOnNextPrompt = restoredMessages.any { it.fromUser }
+        var historyRecoveryError: String? = null
+        val restoredMessages = try {
+            chatHistoryStore.load()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            historyRecoveryError = error.message ?: error.javaClass.simpleName
+            LumiDiagnostics.record(appContext, "Chat history load failed", error = error)
+            emptyList()
+        }
+        restoreHistoryOnNextPrompt = historyRecoveryError == null &&
+            restoredMessages.any { it.fromUser }
         val nowMillis = System.currentTimeMillis()
         val loadedReminders = runCatching {
             withContext(Dispatchers.IO) { reminderStore.loadAll() }
@@ -1713,7 +1808,13 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 memories = savedMemories,
-                messages = restoredMessages.ifEmpty { listOf(greetingMessage()) },
+                messages = when {
+                    historyRecoveryError != null -> emptyList()
+                    restoredMessages.isEmpty() -> listOf(greetingMessage())
+                    else -> restoredMessages
+                },
+                historyRecoveryRequired = historyRecoveryError != null,
+                historyRecoveryError = historyRecoveryError,
                 reminders = restoredReminders,
                 personality = loadedPersonality,
                 behaviorState = loadedBehavior,
@@ -1877,6 +1978,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private suspend fun saveChatHistory() {
         try {
             chatHistoryMutex.withLock {
+                if (!ChatHistoryRecoveryPolicy.canPersist(_uiState.value.historyRecoveryRequired)) {
+                    return@withLock
+                }
                 chatHistoryStore.save(_uiState.value.messages)
             }
         } catch (e: CancellationException) {
@@ -1887,16 +1991,48 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private suspend fun clearChatHistory() {
-        restoreHistoryOnNextPrompt = false
-        try {
+    private suspend fun clearChatHistory(explicitUserReset: Boolean = false): Boolean {
+        if (!ChatHistoryRecoveryPolicy.canPersist(
+                recoveryRequired = _uiState.value.historyRecoveryRequired,
+                explicitUserReset = explicitUserReset,
+            )
+        ) {
+            return false
+        }
+        return try {
             chatHistoryMutex.withLock {
+                if (!ChatHistoryRecoveryPolicy.canPersist(
+                        recoveryRequired = _uiState.value.historyRecoveryRequired,
+                        explicitUserReset = explicitUserReset,
+                    )
+                ) {
+                    return@withLock false
+                }
                 chatHistoryStore.save(emptyList())
+                restoreHistoryOnNextPrompt = false
+                if (explicitUserReset) {
+                    _uiState.update {
+                        it.copy(
+                            historyRecoveryRequired = false,
+                            historyRecoveryError = null,
+                        )
+                    }
+                }
+                true
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             LumiDiagnostics.record(appContext, "Chat history clear failed", error = e)
+            if (explicitUserReset) {
+                _uiState.update {
+                    it.copy(
+                        status = "Riwayat lama belum bisa diganti; file tetap dipertahankan.",
+                        statusIsError = true,
+                    )
+                }
+            }
+            false
         }
     }
 
