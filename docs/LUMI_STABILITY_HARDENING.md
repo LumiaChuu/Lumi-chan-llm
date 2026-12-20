@@ -25,14 +25,18 @@ This document summarizes the stability/data-integrity hardening pass on top of v
 
 ## Verification
 
-### Local (this environment)
+### Local (this environment, Termux aarch64)
 
-- No Android SDK / platform build-tools / emulator is installed in the Termux environment, so Gradle Android compilation and instrumentation tests could not run locally.
-- Pure JVM policy tests were compiled with `kotlinc` and executed with JUnit 4.13.2:
+- The environment has no connected Android device/emulator (`adb devices` empty, `/dev/kvm` absent), so instrumentation and real-device tests could not be executed here.
+- Android SDK Platform 36 and Build-Tools 36.0.0 were installed locally to verify Kotlin compilation and JVM unit tests. Because the Maven `aapt2` binary is x86_64-only, Gradle was invoked with the native Termux arm64 `aapt2` override:
+  - `gradle :app:compileDebugKotlin -Pandroid.aapt2FromMavenOverride=$PREFIX/bin/aapt2` → **BUILD SUCCESSFUL**
+  - `gradle :app:testDebugUnitTest -Pandroid.aapt2FromMavenOverride=$PREFIX/bin/aapt2` → **BUILD SUCCESSFUL**, 21 suites / **153 tests, 0 failures, 0 errors, 0 skipped**
+- New regression tests:
   - `LumiPersistencePolicyTest` (persistence health gating, failed-store warning, reminder reschedule policy, chat session policy)
   - `LumiUrlPolicyTest` (allowed URL forms and rejection of non-web/malformed/credential/control-character/overlong URLs)
-  - `ChatHistoryRecoveryPolicyTest` (existing recovery policy regression)
-- CI workflow `.github/workflows/android-build.yml` runs `gradle :app:testDebugUnitTest` and `gradle :app:assembleDebug`.
+- The existing `ChatHistoryRecoveryPolicyTest` and all other 19 test suites also pass under Gradle.
+- `:app:assembleDebug` was not run locally because the Android NDK/CMake host toolchains require x86_64 Linux and cannot execute in this arm64 Termux environment. CI workflow `.github/workflows/android-build.yml` runs `gradle :app:testDebugUnitTest` and `gradle :app:assembleDebug` on `ubuntu-24.04`.
+- Device verification steps for the fail-closed and delivery changes are recorded in `docs/DEVICE_TEST_PLAN.md`.
 
 ### Device checks still required
 

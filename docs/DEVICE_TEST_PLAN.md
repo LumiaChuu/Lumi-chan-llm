@@ -95,3 +95,59 @@ For each turn, export diagnostics and record:
 - Export diagnostics after each scenario via Settings → "Ekspor log diagnostik"
 - Verify log contains `perf_local` / `perf_cloud` lines without prompts or API keys
 - Share log for analysis
+
+## Stability & data-safety hardening checklist (branch `audit/stability-hardening-phase1`)
+
+Run these on a real device (API 33+) using a debug build from the branch. For
+each item, record `PASS` / `FAIL` with exported diagnostics and screenshots.
+Corrupt-store tests can be done on a debuggable build via `run-as` or by
+replacing a file with random bytes while the app is stopped.
+
+1. **Relaunch persistence:** create chat turns, memories (all four categories),
+   a relationship milestone, personality/behavior changes, reminders, a cloud
+   API profile, and an initiative context. Force-stop and relaunch; confirm
+   every item is unchanged and no false "gagal" status appears.
+2. **Unreadable local stores (fail-closed):** corrupt or make unreadable each
+   app-private store one at a time (`lumi_memory.enc`, `lumi_relationship.enc`,
+   `lumi_chat_history.enc`, `lumi_personality` prefs, `lumi_initiative` prefs,
+   `lumi_reminders` prefs, encrypted cloud profile prefs). Confirm startup
+   shows a warning naming the store, original bytes are still present, and
+   conflicting mutation paths are blocked instead of overwriting the data.
+   Restore a valid copy and confirm the warning clears on next launch.
+3. **Cloud profile fail-closed:** with a saved API profile, corrupt both
+   encrypted copies. Confirm the app reports the saved profile is unreadable,
+   keeps it unchanged, and does not treat the app as unconfigured or overwrite
+   it; explicitly deleting the profile must fail visibly if `commit()` fails.
+4. **Reminder delivery semantics:** add reminders (future, due now, overdue by
+   more than 24 hours). Revoke `POST_NOTIFICATIONS` or disable the channel so
+   posting fails; reboot or change time. Confirm reminders remain persisted
+   (none silently discarded). Grant permission / re-enable the channel and
+   relaunch or fire a time-change broadcast; confirm overdue reminders post
+   and are removed only after the notification appears.
+5. **Reminder reschedule errors:** with unreadable reminder prefs, trigger
+   boot/time-change/startup; confirm no crash, no overwrite of stored data,
+   and a diagnostics entry is recorded.
+6. **New chat clear failure:** make history clearing fail (for example make
+   the history file/directory unwritable on a debuggable build). Tap `+` (New
+   chat). Confirm the old transcript stays visible and on disk, status reports
+   the failure, and the app does not show a fresh greeting as if data were
+   erased.
+7. **Model transitions:** switch cloud → local; confirm the transcript is
+   preserved and the next local prompt rehydrates context. Switch local model
+   and reload model; confirm old history is cleared only if the clear
+   succeeded, otherwise the old transcript stays visible with an error.
+8. **Stop/cancel generation:** stop before the first token; confirm no blank
+   assistant bubble remains in UI or saved history. Stop mid-stream; confirm
+   partial text is preserved and no blank placeholder is stored.
+9. **Command concurrency:** trigger a reminder/utility command and immediately
+   try sending another message or tapping another action; confirm actions are
+   serialized/blocked while busy and `isBusy` clears after success, failure,
+   and cancellation.
+10. **URL validation:** use chat commands with valid `http://`/`https://` links
+    and with `javascript:`, `file:`, `data:`, `intent:`, credential-containing,
+    whitespace/control-character, and overlong URLs. Confirm only valid web
+    URLs reach a browser intent and invalid ones show the rejection message.
+11. **Initiative fail-closed:** corrupt initiative snapshot, delivered log, or
+    pending plan prefs; trigger delivery/refresh/boot/time-change. Confirm the
+    app logs and skips scheduling/delivery that would overwrite or bypass saved
+    settings, then recovers on a later refresh once storage is readable again.
