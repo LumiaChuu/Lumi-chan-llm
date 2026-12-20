@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -33,6 +34,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 data class ChatMessage(
     val id: String,
@@ -130,6 +132,11 @@ internal object LumiPerformance {
         rawPieces: Int,
         visibleChars: Int,
         modelName: String,
+        preparationMs: Long = 0L,
+        requestTtftVisibleMs: Long = 0L,
+        requestTotalMs: Long = totalMs,
+        historyRehydrated: Boolean = false,
+        promptChars: Int = 0,
     ): String {
         return buildString {
             append("perf_local")
@@ -140,6 +147,11 @@ internal object LumiPerformance {
             append(",ttft_raw_ms=").append(ttftRawMs)
             append(",ttft_vis_ms=").append(ttftVisibleMs)
             append(",total_ms=").append(totalMs)
+            append(",prep_ms=").append(preparationMs)
+            append(",request_ttft_vis_ms=").append(requestTtftVisibleMs)
+            append(",request_total_ms=").append(requestTotalMs)
+            append(",history_rehydrated=").append(historyRehydrated)
+            append(",prompt_chars=").append(promptChars)
             append(",raw_pieces=").append(rawPieces)
             append(",vis_chars=").append(visibleChars)
             append(",model=").append(sanitizeMetricValue(modelName))
@@ -156,6 +168,11 @@ internal object LumiPerformance {
         httpStatus: Int,
         retries: Int,
         chunks: Int,
+        preparationMs: Long = 0L,
+        requestTtftVisibleMs: Long = 0L,
+        requestTotalMs: Long = totalMs,
+        historyRehydrated: Boolean = true,
+        promptChars: Int = 0,
     ): String {
         return buildString {
             append("perf_cloud")
@@ -165,6 +182,11 @@ internal object LumiPerformance {
             append(",first_sse_ms=").append(firstSseMs)
             append(",ttft_vis_ms=").append(ttftVisibleMs)
             append(",total_ms=").append(totalMs)
+            append(",prep_ms=").append(preparationMs)
+            append(",request_ttft_vis_ms=").append(requestTtftVisibleMs)
+            append(",request_total_ms=").append(requestTotalMs)
+            append(",history_rehydrated=").append(historyRehydrated)
+            append(",prompt_chars=").append(promptChars)
             append(",http=").append(httpStatus)
             append(",retries=").append(retries)
             append(",chunks=").append(chunks)
@@ -196,10 +218,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private var stateLoaded = false
     private val chatHistoryMutex = Mutex()
 
-    // Perf timing
-    private var genStartMs = 0L
-    private var firstRawTokenMs = 0L
-    private var firstVisibleTokenMs = 0L
+    // Startup/model-load timings remain wall-clock durations; request timings use elapsedRealtime.
     private val initStartMs = System.currentTimeMillis()
     private var modelLoadStartMs = 0L
 
@@ -216,6 +235,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
     private var runtimeLoaded = false
+    private var hasGeneratedSinceModelLoad = false
     private var restoreHistoryOnNextPrompt = false
     private var generationJob: Job? = null
     @Volatile
@@ -257,6 +277,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
         if (prompt.isEmpty() || snapshot.isGenerating || snapshot.isBusy) return
 
+        val requestStartElapsedMs = SystemClock.elapsedRealtime()
+        val historyRehydratedAtSend = snapshot.useCloudApi || restoreHistoryOnNextPrompt
+        val coldLocalRequest = !snapshot.useCloudApi && !hasGeneratedSinceModelLoad
         val now = System.currentTimeMillis()
         val nextMood = LumiEmotionEngine.analyze(prompt, snapshot.mood, now)
         val nextBehaviorState = LumiBehaviorEngine.transition(
@@ -301,25 +324,11 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         recordInitiativeTurn(prompt, now)
 
         val engine: LocalLlmEngine? = if (snapshot.useCloudApi) cloudEngine else runtime
-        // Attach cloud metrics callback
+        // The cloud worker reports transport metrics on its IO coroutine. Keep the
+        // snapshot thread-safe and combine it with UI-visible timing after collection.
+        val cloudMetricsRef = AtomicReference<CloudLlmEngine.CloudMetrics?>(null)
         if (snapshot.useCloudApi && engine is CloudLlmEngine) {
-            engine.onMetrics = { metrics ->
-                val modelName = snapshot.cloudModel
-                val providerName = snapshot.cloudProvider.displayName
-                recordPerformance(
-                    LumiPerformance.formatCloud(
-                        provider = providerName,
-                        model = modelName,
-                        connectHeadersMs = metrics.connectHeadersMs,
-                        firstSseMs = metrics.firstSseMs,
-                        ttftVisibleMs = metrics.firstVisibleMs,
-                        totalMs = metrics.totalMs,
-                        httpStatus = metrics.httpStatus,
-                        retries = metrics.retries,
-                        chunks = metrics.chunks,
-                    )
-                )
-            }
+            engine.onMetrics = { metrics -> cloudMetricsRef.set(metrics) }
         }
         if (engine == null || !snapshot.isModelReady) {
             appendLocalMessages(
@@ -347,12 +356,22 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         generationJob = viewModelScope.launch {
             val pendingVisible = StringBuilder()
             var lastUiFlushMs = 0L
+            var preparationMs = 0L
+            var promptChars = 0
+            var inferenceStartElapsedMs = 0L
+            var firstRawTokenElapsedMs = 0L
+            var firstVisibleUiElapsedMs = 0L
+            var rawPieces = 0
+            var visibleChars = 0
+            var generationSucceeded = false
 
             fun flushPending() {
                 if (pendingVisible.isEmpty()) return
                 val chunk = pendingVisible.toString()
                 pendingVisible.clear()
-                lastUiFlushMs = System.currentTimeMillis()
+                val flushElapsedMs = SystemClock.elapsedRealtime()
+                if (firstVisibleUiElapsedMs == 0L) firstVisibleUiElapsedMs = flushElapsedMs
+                lastUiFlushMs = flushElapsedMs
                 _uiState.update { state ->
                     val updated = state.messages.map { message ->
                         if (message.id == assistantId) message.copy(text = message.text + chunk) else message
@@ -391,18 +410,15 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     else -> memoryContextPrompt
                 }
                 val responseFilter = LumiResponseFilter()
-                genStartMs = System.currentTimeMillis()
-                firstRawTokenMs = 0L
-                firstVisibleTokenMs = 0L
-                var rawPieces = 0
-                var visibleChars = 0
+                promptChars = contextualPrompt.length
+                inferenceStartElapsedMs = SystemClock.elapsedRealtime()
+                preparationMs = inferenceStartElapsedMs - requestStartElapsedMs
                 engine.generate(contextualPrompt, MAX_GENERATION_TOKENS).collect { token ->
                     rawPieces++
-                    val nowMs = System.currentTimeMillis()
-                    if (firstRawTokenMs == 0L) firstRawTokenMs = nowMs
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (firstRawTokenElapsedMs == 0L) firstRawTokenElapsedMs = nowMs
                     val visibleText = responseFilter.append(token)
                     visibleChars += visibleText.length
-                    if (visibleText.isNotEmpty() && firstVisibleTokenMs == 0L) firstVisibleTokenMs = nowMs
                     if (visibleText.isNotEmpty()) {
                         pendingVisible.append(visibleText)
                         if (nowMs - lastUiFlushMs >= STREAM_UI_THROTTLE_MS || visibleText.contains('\n')) {
@@ -413,30 +429,11 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 val trailingText = responseFilter.finish()
                 if (trailingText.isNotEmpty()) {
                     visibleChars += trailingText.length
-                    if (firstVisibleTokenMs == 0L) firstVisibleTokenMs = System.currentTimeMillis()
                     pendingVisible.append(trailingText)
                 }
                 flushPending()
-                val totalMs = System.currentTimeMillis() - genStartMs
-                val prefillMs = if (firstRawTokenMs > 0L) firstRawTokenMs - genStartMs else 0L
-                val ttftRawMs = if (firstRawTokenMs > 0L) firstRawTokenMs - genStartMs else 0L
-                val ttftVisMs = if (firstVisibleTokenMs > 0L) firstVisibleTokenMs - genStartMs else 0L
-                if (!snapshot.useCloudApi) {
-                    recordPerformance(
-                        LumiPerformance.formatLocal(
-                            cold = false,
-                            initMs = 0,
-                            loadMs = 0,
-                            prefillMs = prefillMs,
-                            ttftRawMs = ttftRawMs,
-                            ttftVisibleMs = ttftVisMs,
-                            totalMs = totalMs,
-                            rawPieces = rawPieces,
-                            visibleChars = visibleChars,
-                            modelName = snapshot.modelName ?: "local",
-                        )
-                    )
-                }
+                generationSucceeded = true
+                if (!snapshot.useCloudApi) hasGeneratedSinceModelLoad = true
                 restoreHistoryOnNextPrompt = false
             } catch (e: CancellationException) {
                 // Preserve already-received visible tokens on explicit stop.
@@ -463,6 +460,64 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 }
             } finally {
                 flushPending()
+                val requestEndElapsedMs = SystemClock.elapsedRealtime()
+                val inferenceTotalMs = if (inferenceStartElapsedMs > 0L) {
+                    requestEndElapsedMs - inferenceStartElapsedMs
+                } else 0L
+                val prefillMs = if (firstRawTokenElapsedMs > 0L && inferenceStartElapsedMs > 0L) {
+                    firstRawTokenElapsedMs - inferenceStartElapsedMs
+                } else 0L
+                val ttftRawMs = prefillMs
+                val ttftVisibleMs = if (firstVisibleUiElapsedMs > 0L) {
+                    firstVisibleUiElapsedMs - (inferenceStartElapsedMs.takeIf { it > 0L } ?: requestStartElapsedMs)
+                } else 0L
+                val requestTtftVisibleMs = if (firstVisibleUiElapsedMs > 0L) {
+                    firstVisibleUiElapsedMs - requestStartElapsedMs
+                } else 0L
+                val requestTotalMs = requestEndElapsedMs - requestStartElapsedMs
+                if (snapshot.useCloudApi) {
+                    cloudMetricsRef.get()?.let { metrics ->
+                        recordPerformance(
+                            LumiPerformance.formatCloud(
+                                provider = snapshot.cloudProvider.displayName,
+                                model = snapshot.cloudModel,
+                                connectHeadersMs = metrics.connectHeadersMs,
+                                firstSseMs = metrics.firstSseMs,
+                                ttftVisibleMs = ttftVisibleMs,
+                                totalMs = metrics.totalMs,
+                                httpStatus = metrics.httpStatus,
+                                retries = metrics.retries,
+                                chunks = metrics.chunks,
+                                preparationMs = preparationMs,
+                                requestTtftVisibleMs = requestTtftVisibleMs,
+                                requestTotalMs = requestTotalMs,
+                                historyRehydrated = historyRehydratedAtSend,
+                                promptChars = promptChars,
+                            )
+                        )
+                    }
+                } else if (inferenceStartElapsedMs > 0L) {
+                    recordPerformance(
+                        LumiPerformance.formatLocal(
+                            cold = coldLocalRequest,
+                            initMs = 0,
+                            loadMs = 0,
+                            prefillMs = prefillMs,
+                            ttftRawMs = ttftRawMs,
+                            ttftVisibleMs = ttftVisibleMs,
+                            totalMs = inferenceTotalMs,
+                            rawPieces = rawPieces,
+                            visibleChars = visibleChars,
+                            modelName = snapshot.modelName ?: "local",
+                            preparationMs = preparationMs,
+                            requestTtftVisibleMs = requestTtftVisibleMs,
+                            requestTotalMs = requestTotalMs,
+                            historyRehydrated = historyRehydratedAtSend,
+                            promptChars = promptChars,
+                        )
+                    )
+                }
+                if (!snapshot.useCloudApi && generationSucceeded) hasGeneratedSinceModelLoad = true
                 withContext(NonCancellable) { saveChatHistory() }
                 val currentJob = coroutineContext[Job]
                 if (generationJob === currentJob) {
@@ -2072,6 +2127,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             engine.unloadModel()
             engine.loadModel(path, prompt)
             runtimeLoaded = true
+            hasGeneratedSinceModelLoad = false
             if (!preserveConversation) clearChatHistory()
             val loadMs = System.currentTimeMillis() - modelLoadStartMs
             val initTotal = System.currentTimeMillis() - initStartMs

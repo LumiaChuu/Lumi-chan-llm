@@ -19,6 +19,11 @@ class LumiPerformanceTest {
             rawPieces = 120,
             visibleChars = 480,
             modelName = "qwen3.5-4b-q4",
+            preparationMs = 700,
+            requestTtftVisibleMs = 1050,
+            requestTotalMs = 5200,
+            historyRehydrated = true,
+            promptChars = 1800,
         )
 
         assertTrue(line.startsWith("perf_local"))
@@ -29,6 +34,11 @@ class LumiPerformanceTest {
         assertTrue(line.contains("ttft_raw_ms=300"))
         assertTrue(line.contains("ttft_vis_ms=350"))
         assertTrue(line.contains("total_ms=4500"))
+        assertTrue(line.contains("prep_ms=700"))
+        assertTrue(line.contains("request_ttft_vis_ms=1050"))
+        assertTrue(line.contains("request_total_ms=5200"))
+        assertTrue(line.contains("history_rehydrated=true"))
+        assertTrue(line.contains("prompt_chars=1800"))
         assertTrue(line.contains("raw_pieces=120"))
         assertTrue(line.contains("vis_chars=480"))
         assertTrue(line.contains("model=qwen3.5-4b-q4"))
@@ -64,6 +74,11 @@ class LumiPerformanceTest {
             httpStatus = 200,
             retries = 1,
             chunks = 42,
+            preparationMs = 900,
+            requestTtftVisibleMs = 1500,
+            requestTotalMs = 4400,
+            historyRehydrated = true,
+            promptChars = 2200,
         )
 
         assertTrue(line.startsWith("perf_cloud"))
@@ -73,6 +88,11 @@ class LumiPerformanceTest {
         assertTrue(line.contains("first_sse_ms=520"))
         assertTrue(line.contains("ttft_vis_ms=600"))
         assertTrue(line.contains("total_ms=3500"))
+        assertTrue(line.contains("prep_ms=900"))
+        assertTrue(line.contains("request_ttft_vis_ms=1500"))
+        assertTrue(line.contains("request_total_ms=4400"))
+        assertTrue(line.contains("history_rehydrated=true"))
+        assertTrue(line.contains("prompt_chars=2200"))
         assertTrue(line.contains("http=200"))
         assertTrue(line.contains("retries=1"))
         assertTrue(line.contains("chunks=42"))
