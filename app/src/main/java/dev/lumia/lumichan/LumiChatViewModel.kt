@@ -2279,7 +2279,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
         if (PersistenceHealthPolicy.preferenceWriteAllowed(preferencesLoaded) &&
             (savedPrompt != storedPrompt ||
-                prefs?.get(LumiPrefKeys.SYSTEM_PROMPT_VERSION) != LumiPersona.VERSION)
+                prefs.get(LumiPrefKeys.SYSTEM_PROMPT_VERSION) != LumiPersona.VERSION)
         ) {
             persistPrompt(savedPrompt)
         }
