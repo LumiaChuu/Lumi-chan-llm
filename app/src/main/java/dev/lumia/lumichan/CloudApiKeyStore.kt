@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONObject
+import java.io.IOException
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -65,25 +66,35 @@ internal class CloudApiKeyStore(context: Context) {
     @Synchronized
     fun load(): CloudApiConfig? {
         val primaryEncoded = preferences.getString(ENCRYPTED_PROFILE, null)
+        val fallbackEncoded = preferences.getString(FALLBACK_PROFILE, null)
+        if (primaryEncoded == null && fallbackEncoded == null) return null
         if (primaryEncoded != null) {
             val primary = runCatching {
                 parseConfig(decryptWithKeystore(primaryEncoded))
             }.getOrNull()
             if (primary != null) return primary
         }
-        val fallbackEncoded = preferences.getString(FALLBACK_PROFILE, null) ?: return null
-        return runCatching {
-            parseConfig(decryptWithFallbackKey(fallbackEncoded))
-        }.getOrNull()
+        if (fallbackEncoded != null) {
+            val fallback = runCatching {
+                parseConfig(decryptWithFallbackKey(fallbackEncoded))
+            }.getOrNull()
+            if (fallback != null) return fallback
+        }
+        // Distinguish "no profile saved" from "saved profile exists but cannot
+        // be decrypted/parsed". Returning null here would make startup look
+        // unconfigured and a later save would overwrite the stored profile.
+        throw IOException("Profil API tersimpan tidak dapat dibaca; data lama dipertahankan.")
     }
 
     @Synchronized
     fun clear() {
-        preferences.edit()
-            .remove(ENCRYPTED_PROFILE)
-            .remove(FALLBACK_PROFILE)
-            .remove(FALLBACK_KEY)
-            .commit()
+        check(
+            preferences.edit()
+                .remove(ENCRYPTED_PROFILE)
+                .remove(FALLBACK_PROFILE)
+                .remove(FALLBACK_KEY)
+                .commit()
+        ) { "Profil API tidak dapat dihapus dari penyimpanan." }
     }
 
     private fun parseConfig(bytes: ByteArray): CloudApiConfig? = try {

@@ -28,7 +28,12 @@ class LumiInitiativeReceiver : BroadcastReceiver() {
                 return
             }
             val now = System.currentTimeMillis()
-            val delivered = runCatching { store.loadDelivered() }.getOrDefault(emptyList())
+            val delivered = try {
+                store.loadDelivered()
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Delivered initiative log unreadable; delivery skipped", error = e)
+                return
+            }
             if (delivered.any { it.eventId == eventId }) {
                 LumiInitiativeScheduler.scheduleNextFromStored(appContext, now)
                 return
@@ -37,8 +42,12 @@ class LumiInitiativeReceiver : BroadcastReceiver() {
                 LumiInitiativeScheduler.scheduleNextFromStored(appContext, now)
                 return
             }
-            val pending = runCatching { store.loadPendingPlan() }.getOrNull()
-                ?.takeIf { it.eventId == eventId }
+            val pending = try {
+                store.loadPendingPlan()
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Pending initiative plan unreadable; delivery skipped", error = e)
+                return
+            }?.takeIf { it.eventId == eventId }
             val title = pending?.title
                 ?: intent.getStringExtra(LumiInitiativeScheduler.EXTRA_TITLE)
                 ?.takeIf { it.isNotBlank() }
@@ -53,29 +62,43 @@ class LumiInitiativeReceiver : BroadcastReceiver() {
                 LumiInitiativeScheduler.scheduleNextFromStored(appContext, now)
                 return
             }
-            runCatching {
-                store.recordDelivered(LumiDeliveredInitiative(eventId, kind, now))
-            }
+            runCatching { store.recordDelivered(LumiDeliveredInitiative(eventId, kind, now)) }
+                .onFailure {
+                    LumiDiagnostics.record(appContext, "Initiative delivery could not be recorded", error = it)
+                }
             runCatching { store.savePendingPlan(null) }
-            val snapshot = store.loadSnapshot()
-            val cleaned = snapshot.copy(
-                lastReminderMessage = if (kind == LumiInitiativeKind.REMINDER_FOLLOW_UP) {
-                    null
-                } else {
-                    snapshot.lastReminderMessage
-                },
-                lastReminderAtMillis = if (kind == LumiInitiativeKind.REMINDER_FOLLOW_UP) {
-                    null
-                } else {
-                    snapshot.lastReminderAtMillis
-                },
-                pendingMilestoneTitle = if (kind == LumiInitiativeKind.MILESTONE_CELEBRATION) {
-                    null
-                } else {
-                    snapshot.pendingMilestoneTitle
-                },
-            )
-            runCatching { store.saveSnapshot(cleaned) }
+                .onFailure {
+                    LumiDiagnostics.record(appContext, "Delivered initiative plan could not be cleared", error = it)
+                }
+            val snapshot = try {
+                store.loadSnapshot()
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Initiative snapshot unreadable after delivery", error = e)
+                null
+            }
+            if (snapshot != null) {
+                val cleaned = snapshot.copy(
+                    lastReminderMessage = if (kind == LumiInitiativeKind.REMINDER_FOLLOW_UP) {
+                        null
+                    } else {
+                        snapshot.lastReminderMessage
+                    },
+                    lastReminderAtMillis = if (kind == LumiInitiativeKind.REMINDER_FOLLOW_UP) {
+                        null
+                    } else {
+                        snapshot.lastReminderAtMillis
+                    },
+                    pendingMilestoneTitle = if (kind == LumiInitiativeKind.MILESTONE_CELEBRATION) {
+                        null
+                    } else {
+                        snapshot.pendingMilestoneTitle
+                    },
+                )
+                runCatching { store.saveSnapshot(cleaned) }
+                    .onFailure {
+                        LumiDiagnostics.record(appContext, "Cleaned initiative snapshot save failed", error = it)
+                    }
+            }
             LumiInitiativeScheduler.scheduleNextFromStored(appContext, now)
         } catch (e: Exception) {
             LumiDiagnostics.record(appContext, "Initiative delivery failed", error = e)

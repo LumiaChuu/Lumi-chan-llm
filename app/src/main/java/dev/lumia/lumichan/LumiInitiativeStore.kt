@@ -3,6 +3,7 @@ package dev.lumia.lumichan
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 
 /**
  * Synchronous app-private persistence for initiative context, delivered
@@ -14,9 +15,14 @@ internal class LumiInitiativeStore(context: Context) {
 
     @Synchronized
     fun loadSnapshot(): LumiInitiativeSnapshot {
-        val raw = preferences.getString(KEY_SNAPSHOT, null) ?: return LumiInitiativeSnapshot()
+        val raw = try {
+            preferences.getString(KEY_SNAPSHOT, null)
+        } catch (error: Exception) {
+            throw IOException("Konteks inisiatif Lumi tidak dapat dibaca; data lama dipertahankan.", error)
+        }
+        val value = raw ?: return LumiInitiativeSnapshot()
         return try {
-            val json = JSONObject(raw)
+            val json = JSONObject(value)
             LumiInitiativeSnapshot(
                 lastChatAtMillis = json.optNullableLong("lastChatAtMillis"),
                 lastReminderMessage = json.optString("lastReminderMessage")
@@ -31,8 +37,8 @@ internal class LumiInitiativeStore(context: Context) {
                 hasProjectMemory = json.optBoolean("hasProjectMemory", false),
                 hasRelationshipMemory = json.optBoolean("hasRelationshipMemory", false),
             )
-        } catch (_: Exception) {
-            LumiInitiativeSnapshot()
+        } catch (error: Exception) {
+            throw IOException("Konteks inisiatif Lumi tidak dapat dibaca; data lama dipertahankan.", error)
         }
     }
 
@@ -53,9 +59,14 @@ internal class LumiInitiativeStore(context: Context) {
 
     @Synchronized
     fun loadDelivered(): List<LumiDeliveredInitiative> {
-        val raw = preferences.getString(KEY_DELIVERED, null) ?: return emptyList()
+        val raw = try {
+            preferences.getString(KEY_DELIVERED, null)
+        } catch (error: Exception) {
+            throw IOException("Catatan inisiatif Lumi tidak dapat dibaca; data lama dipertahankan.", error)
+        }
+        val value = raw ?: return emptyList()
         return try {
-            val array = JSONArray(raw)
+            val array = JSONArray(value)
             buildList {
                 for (index in 0 until array.length()) {
                     val item = array.optJSONObject(index) ?: continue
@@ -69,8 +80,8 @@ internal class LumiInitiativeStore(context: Context) {
                     }
                 }
             }.sortedBy { it.deliveredAtMillis }.takeLast(MAX_DELIVERED)
-        } catch (_: Exception) {
-            emptyList()
+        } catch (error: Exception) {
+            throw IOException("Catatan inisiatif Lumi tidak dapat dibaca; data lama dipertahankan.", error)
         }
     }
 
@@ -95,9 +106,14 @@ internal class LumiInitiativeStore(context: Context) {
 
     @Synchronized
     fun loadPendingPlan(): LumiInitiativePlan? {
-        val raw = preferences.getString(KEY_PENDING_PLAN, null) ?: return null
+        val raw = try {
+            preferences.getString(KEY_PENDING_PLAN, null)
+        } catch (error: Exception) {
+            throw IOException("Jadwal inisiatif Lumi tidak dapat dibaca; data lama dipertahankan.", error)
+        }
+        val value = raw ?: return null
         return try {
-            val json = JSONObject(raw)
+            val json = JSONObject(value)
             val eventId = json.optString("eventId")
             val kind = LumiInitiativeKind.entries.firstOrNull { it.name == json.optString("kind") }
             val title = json.optString("title")
@@ -115,8 +131,8 @@ internal class LumiInitiativeStore(context: Context) {
                     reference = json.optString("reference").takeIf { it.isNotBlank() && it != "null" },
                 )
             }
-        } catch (_: Exception) {
-            null
+        } catch (error: Exception) {
+            throw IOException("Jadwal inisiatif Lumi tidak dapat dibaca; data lama dipertahankan.", error)
         }
     }
 
