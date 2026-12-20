@@ -37,7 +37,12 @@ internal object LumiInitiativeScheduler {
             runCatching { store.savePendingPlan(null) }
             return
         }
-        val delivered = runCatching { store.loadDelivered() }.getOrDefault(emptyList())
+        val delivered = try {
+            store.loadDelivered()
+        } catch (e: Exception) {
+            LumiDiagnostics.record(appContext, "Delivered initiative log unreadable; refresh skipped", error = e)
+            return
+        }
         val plan = LumiInitiativeEngine.plan(
             context = LumiInitiativeContext(
                 nowMillis = nowMillis,
@@ -67,19 +72,36 @@ internal object LumiInitiativeScheduler {
     fun scheduleNextFromStored(context: Context, nowMillis: Long = System.currentTimeMillis()) {
         val appContext = context.applicationContext
         val personalityStore = LumiPersonalityStore(appContext)
-        val preferences = runCatching { personalityStore.loadPreferences() }
-            .getOrDefault(LumiPersonalityPreferences())
-        val state = runCatching { personalityStore.loadState() }.getOrDefault(LumiEmotionalState())
-        val snapshot = runCatching { LumiInitiativeStore(appContext).loadSnapshot() }
-            .getOrDefault(LumiInitiativeSnapshot())
+        val preferences = try {
+            personalityStore.loadPreferences()
+        } catch (e: Exception) {
+            LumiDiagnostics.record(appContext, "Initiative preferences unreadable; schedule skipped", error = e)
+            return
+        }
+        val state = try {
+            personalityStore.loadState()
+        } catch (e: Exception) {
+            LumiDiagnostics.record(appContext, "Behavior state unreadable; initiative schedule skipped", error = e)
+            return
+        }
+        val snapshot = try {
+            LumiInitiativeStore(appContext).loadSnapshot()
+        } catch (e: Exception) {
+            LumiDiagnostics.record(appContext, "Initiative snapshot unreadable; schedule skipped", error = e)
+            return
+        }
         refresh(appContext, preferences, state, snapshot, nowMillis)
     }
 
     /** Re-arms the persisted plan after reboot, clock changes, or app updates. */
     fun rescheduleStored(context: Context) {
         val appContext = context.applicationContext
-        val preferences = runCatching { LumiPersonalityStore(appContext).loadPreferences() }
-            .getOrDefault(LumiPersonalityPreferences())
+        val preferences = try {
+            LumiPersonalityStore(appContext).loadPreferences()
+        } catch (e: Exception) {
+            LumiDiagnostics.record(appContext, "Initiative preferences unreadable; reschedule skipped", error = e)
+            return
+        }
         if (!preferences.initiative.enabled ||
             !LumiNotificationHelper.canPostNotifications(appContext)
         ) {
@@ -88,8 +110,18 @@ internal object LumiInitiativeScheduler {
             return
         }
         val store = LumiInitiativeStore(appContext)
-        val plan = runCatching { store.loadPendingPlan() }.getOrNull()
-        val delivered = runCatching { store.loadDelivered() }.getOrDefault(emptyList())
+        val plan = try {
+            store.loadPendingPlan()
+        } catch (e: Exception) {
+            LumiDiagnostics.record(appContext, "Pending initiative plan unreadable; reschedule skipped", error = e)
+            return
+        }
+        val delivered = try {
+            store.loadDelivered()
+        } catch (e: Exception) {
+            LumiDiagnostics.record(appContext, "Delivered initiative log unreadable; reschedule skipped", error = e)
+            return
+        }
         val now = System.currentTimeMillis()
         if (plan != null && delivered.none { it.eventId == plan.eventId }) {
             if (plan.scheduledAtMillis > now) {

@@ -14,7 +14,16 @@ class LumiReminderReceiver : BroadcastReceiver() {
         // Do not consume a reminder until Android confirms that the notification
         // was posted. If notification permission is revoked, keep the persisted
         // reminder so rescheduleAll() can retry when the app next re-arms alarms.
-        val posted = LumiNotificationHelper.showReminder(context, id, message)
+        val posted = runCatching {
+            LumiNotificationHelper.showReminder(context, id, message)
+        }.getOrElse { error ->
+            LumiDiagnostics.record(
+                context.applicationContext,
+                "Reminder notification dispatch failed; reminder retained",
+                error = error,
+            )
+            false
+        }
         if (!posted) {
             LumiDiagnostics.record(
                 context.applicationContext,
@@ -60,20 +69,33 @@ class LumiReminderReceiver : BroadcastReceiver() {
 /** Re-arms persisted reminders and initiatives after reboot, clock changes, or app updates. */
 class LumiReminderBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val appContext = context.applicationContext
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             -> {
-                runCatching { LumiReminderScheduler.rescheduleAll(context) }
-                runCatching { LumiInitiativeScheduler.rescheduleStored(context) }
+                runCatching { LumiReminderScheduler.rescheduleAll(appContext) }
+                    .onFailure {
+                        LumiDiagnostics.record(appContext, "Boot reminder reschedule failed", error = it)
+                    }
+                runCatching { LumiInitiativeScheduler.rescheduleStored(appContext) }
+                    .onFailure {
+                        LumiDiagnostics.record(appContext, "Boot initiative reschedule failed", error = it)
+                    }
             }
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             -> {
-                runCatching { LumiReminderScheduler.rescheduleAll(context) }
+                runCatching { LumiReminderScheduler.rescheduleAll(appContext) }
+                    .onFailure {
+                        LumiDiagnostics.record(appContext, "Time-change reminder reschedule failed", error = it)
+                    }
                 // Clock or timezone changes can move greeting slots and quiet
                 // hours, so recompute the next initiative in the new local time.
-                runCatching { LumiInitiativeScheduler.scheduleNextFromStored(context) }
+                runCatching { LumiInitiativeScheduler.scheduleNextFromStored(appContext) }
+                    .onFailure {
+                        LumiDiagnostics.record(appContext, "Time-change initiative reschedule failed", error = it)
+                    }
             }
         }
     }

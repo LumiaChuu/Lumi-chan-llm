@@ -91,6 +91,18 @@ private data class StartupLoadResult(
     val restoredMessages: List<ChatMessage>,
     val historyRecoveryError: String?,
     val reminders: List<LumiReminder>,
+    val failedStores: List<String>,
+    val memoriesHealthy: Boolean,
+    val relationshipHealthy: Boolean,
+    val personalityHealthy: Boolean,
+    val behaviorHealthy: Boolean,
+    val remindersHealthy: Boolean,
+    val initiativeHealthy: Boolean,
+)
+
+private data class RuntimeLoadOutcome(
+    val error: Throwable?,
+    val historyCleared: Boolean = true,
 )
 
 internal fun greetingMessage(): ChatMessage = ChatMessage(
@@ -250,6 +262,12 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private var runtimeLoaded = false
     private var hasGeneratedSinceModelLoad = false
     private var restoreHistoryOnNextPrompt = false
+    private var memoryStorageHealthy = true
+    private var relationshipStorageHealthy = true
+    private var personalityPreferencesHealthy = true
+    private var behaviorStateHealthy = true
+    private var initiativeStorageHealthy = true
+    private var preferencesLoaded = true
     private var generationJob: Job? = null
     @Volatile
     private var activeGenerationEngine: LocalLlmEngine? = null
@@ -318,6 +336,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             persistMood(nextMood)
+            if (!PersistenceHealthPolicy.behaviorStateMutationAllowed(behaviorStateHealthy)) return@launch
             try {
                 withContext(Dispatchers.IO) { personalityStore.saveState(nextBehaviorState) }
             } catch (e: CancellationException) {
@@ -473,6 +492,17 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 }
             } finally {
                 flushPending()
+                _uiState.update { state ->
+                    state.copy(
+                        messages = state.messages.filterNot { message ->
+                            ChatSessionPolicy.shouldRemoveAssistantPlaceholder(
+                                messageId = message.id,
+                                assistantId = assistantId,
+                                text = message.text,
+                            )
+                        },
+                    )
+                }
                 val requestEndElapsedMs = SystemClock.elapsedRealtime()
                 val inferenceTotalMs = if (inferenceStartElapsedMs > 0L) {
                     requestEndElapsedMs - inferenceStartElapsedMs
@@ -562,6 +592,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
     private fun handleCommand(prompt: String, command: LumiCommand) {
         val now = System.currentTimeMillis()
+        // Commands mutate multiple stores and the visible transcript. Mark busy
+        // synchronously before launching so another send/action cannot race them.
+        _uiState.update { it.copy(isBusy = true) }
         when (command) {
             is LumiCommand.Reminder -> {
                 val reminder = LumiReminder(
@@ -595,6 +628,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                             )
                         }
                         saveChatHistory()
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         val freshReminders = runCatching { reminderStore.loadAll() }.getOrDefault(_uiState.value.reminders)
                         LumiDiagnostics.record(appContext, "Reminder schedule failed", error = e)
@@ -610,6 +645,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                                 statusIsError = true,
                             )
                         }
+                        saveChatHistory()
+                    } finally {
+                        _uiState.update { it.copy(isBusy = false) }
                     }
                 }
             }
@@ -623,6 +661,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                             ChatMessage(UUID.randomUUID().toString(), replyMsg, fromUser = false),
                         status = statusMsg,
                         statusIsError = false,
+                        isBusy = false,
                     )
                 }
                 viewModelScope.launch { saveChatHistory() }
@@ -630,11 +669,16 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             else -> {
                 // Move Android assistant execution off main thread
                 viewModelScope.launch(Dispatchers.IO) {
-                    val result = androidAssistant.execute(command)
-                    if (result == null) {
-                        val replyMsg = "Aku belum bisa menjalankan perintah itu sekarang, maaf ya~ 🥺"
-                        val statusMsg = "Aksi Lumi belum didukung"
-                        val statusErr = true
+                    try {
+                        val result = androidAssistant.execute(command)
+                        val replyMsg = result?.message
+                            ?: "Aku belum bisa menjalankan perintah itu sekarang, maaf ya~ 🥺"
+                        val statusMsg = when {
+                            result == null -> "Aksi Lumi belum didukung"
+                            result.ok -> "Aksi Lumi selesai"
+                            else -> "Aksi Lumi belum berhasil"
+                        }
+                        val statusErr = result?.ok != true
                         _uiState.update { state ->
                             state.copy(
                                 messages = state.messages +
@@ -644,21 +688,28 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                                 statusIsError = statusErr,
                             )
                         }
-                    } else {
-                        val replyMsg = result.message
-                        val statusMsg = if (result.ok) "Aksi Lumi selesai" else "Aksi Lumi belum berhasil"
-                        val statusErr = !result.ok
+                        saveChatHistory()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        LumiDiagnostics.record(appContext, "Android utility handling failed", error = e)
                         _uiState.update { state ->
                             state.copy(
                                 messages = state.messages +
                                     ChatMessage(UUID.randomUUID().toString(), prompt, fromUser = true) +
-                                    ChatMessage(UUID.randomUUID().toString(), replyMsg, fromUser = false),
-                                status = statusMsg,
-                                statusIsError = statusErr,
+                                    ChatMessage(
+                                        UUID.randomUUID().toString(),
+                                        "Yabai, aksi itu gagal aku jalankan karena kendala sistem. Coba lagi sebentar, ya~ 🥺",
+                                        fromUser = false,
+                                    ),
+                                status = "Aksi Lumi gagal dijalankan",
+                                statusIsError = true,
                             )
                         }
+                        saveChatHistory()
+                    } finally {
+                        _uiState.update { it.copy(isBusy = false) }
                     }
-                    saveChatHistory()
                 }
             }
         }
@@ -690,6 +741,13 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         if (!RelationshipEngine.isMeaningfulInteraction(prompt)) return
         // Explicit memory requests are counted once when the memory is saved.
         if (LumiMemoryStore.matchesExplicitMemoryRequest(prompt)) return
+        if (!PersistenceHealthPolicy.relationshipMutationAllowed(relationshipStorageHealthy)) {
+            LumiDiagnostics.record(
+                appContext,
+                "Relationship update skipped because stored profile is unreadable",
+            )
+            return
+        }
         val updated = RelationshipEngine.apply(
             relationshipProfile,
             RelationshipEvent.MeaningfulInteraction,
@@ -775,6 +833,13 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         addedMemory: LumiMemory? = null,
         nowMillis: Long = System.currentTimeMillis(),
     ) {
+        if (!PersistenceHealthPolicy.relationshipMutationAllowed(relationshipStorageHealthy)) {
+            LumiDiagnostics.record(
+                appContext,
+                "Relationship memory update skipped because stored profile is unreadable",
+            )
+            return
+        }
         var updated = relationshipProfile
         if (clearMemoryMilestones) {
             val remaining = updated.milestones.filterNot { it.id.startsWith(MEMORY_MILESTONE_PREFIX) }
@@ -861,11 +926,29 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    private fun memoryMutationAllowedOrWarn(): Boolean {
+        if (PersistenceHealthPolicy.memoryMutationAllowed(memoryStorageHealthy)) return true
+        LumiDiagnostics.record(
+            appContext,
+            "Memory mutation blocked because stored memories are unreadable",
+        )
+        _uiState.update {
+            it.copy(
+                status = "Data memori lama belum terbaca · perubahan memori ditahan",
+                statusIsError = true,
+            )
+        }
+        return false
+    }
+
     private suspend fun updateMemoryForPrompt(prompt: String): String? {
         val forgetAll = memoryStore.isForgetAllRequest(prompt)
         val forgetQuery = memoryStore.extractForgetQuery(prompt)
         val rememberRequest = memoryStore.isExplicitMemoryRequest(prompt)
         if (!forgetAll && forgetQuery == null && !rememberRequest) return null
+        if (!memoryMutationAllowedOrWarn()) {
+            return "Aku belum bisa mengubah memori karena file memori lama belum berhasil dibaca. Datanya tetap aku simpan apa adanya, ya~ 🥺"
+        }
         val now = System.currentTimeMillis()
 
         return try {
@@ -928,6 +1011,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteMemory(memoryId: String) {
         if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        if (!memoryMutationAllowedOrWarn()) return
         viewModelScope.launch {
             try {
                 val removed = savedMemories.filter { it.id == memoryId }.map { it.id }.toSet()
@@ -949,6 +1033,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
     fun clearMemories() {
         if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        if (!memoryMutationAllowedOrWarn()) return
         viewModelScope.launch {
             try {
                 memoryStore.save(emptyList())
@@ -969,7 +1054,21 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     fun savePersonalityPreferences(preferences: LumiPersonalityPreferences) {
         val snapshot = _uiState.value
         if (snapshot.isBusy || snapshot.isGenerating) return
+        if (!PersistenceHealthPolicy.personalityMutationAllowed(personalityPreferencesHealthy)) {
+            LumiDiagnostics.record(
+                appContext,
+                "Personality preference save blocked because stored preferences are unreadable",
+            )
+            _uiState.update {
+                it.copy(
+                    status = "Preferensi kepribadian lama belum terbaca · perubahan ditahan",
+                    statusIsError = true,
+                )
+            }
+            return
+        }
         val normalized = preferences.normalized()
+        _uiState.update { it.copy(isBusy = true) }
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { personalityStore.savePreferences(normalized) }
@@ -991,6 +1090,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         statusIsError = true,
                     )
                 }
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
             }
         }
     }
@@ -1124,7 +1225,13 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         val path = snapshot.activeModelPath?.takeIf { storage.exists(it) }
         if (path == null || runtime == null) {
             viewModelScope.launch {
-                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+                try {
+                    appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    LumiDiagnostics.record(appContext, "Cloud mode preference clear failed", error = e)
+                }
                 _uiState.update {
                     it.copy(
                         useCloudApi = false,
@@ -1138,59 +1245,71 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             return
         }
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isBusy = true,
-                    status = if (runtimeLoaded) "Beralih ke mode lokal…" else "Memuat model lokal…",
-                    statusIsError = false,
-                )
-            }
-            var error: Throwable? = null
-            if (runtimeLoaded) {
-                error = try {
-                    withContext(Dispatchers.IO) { runtime.resetConversation() }
-                    null
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Fall back to a full reload if the native context cannot reset cleanly.
-                    loadIntoRuntime(path, snapshot.systemPrompt, preserveConversation = true)
-                }
-            } else {
-                error = loadIntoRuntime(path, snapshot.systemPrompt, preserveConversation = true)
-            }
-            if (error == null) {
-                restoreHistoryOnNextPrompt = _uiState.value.messages.any { it.fromUser }
-                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+            try {
                 _uiState.update {
                     it.copy(
-                        isBusy = false,
-                        useCloudApi = false,
-                        isModelReady = true,
-                        modelName = File(path).name,
-                        status = "Lumi aktif · mode lokal di perangkat",
+                        isBusy = true,
+                        status = if (runtimeLoaded) "Beralih ke mode lokal…" else "Memuat model lokal…",
                         statusIsError = false,
                     )
                 }
-            } else {
-                val fallbackCloud = cloudConfig != null
-                if (fallbackCloud) {
-                    appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
+                val outcome = if (runtimeLoaded) {
+                    try {
+                        withContext(Dispatchers.IO) { runtime.resetConversation() }
+                        RuntimeLoadOutcome(error = null)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Fall back to a full reload if the native context cannot reset cleanly.
+                        loadIntoRuntime(path, snapshot.systemPrompt, preserveConversation = true)
+                    }
+                } else {
+                    loadIntoRuntime(path, snapshot.systemPrompt, preserveConversation = true)
                 }
+                val error = outcome.error
+                if (error == null) {
+                    restoreHistoryOnNextPrompt = _uiState.value.messages.any { it.fromUser }
+                    appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+                    _uiState.update {
+                        it.copy(
+                            useCloudApi = false,
+                            isModelReady = true,
+                            modelName = File(path).name,
+                            status = "Lumi aktif · mode lokal di perangkat",
+                            statusIsError = false,
+                        )
+                    }
+                } else {
+                    val fallbackCloud = cloudConfig != null
+                    if (fallbackCloud) {
+                        appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            useCloudApi = fallbackCloud,
+                            isModelReady = fallbackCloud,
+                            modelName = if (fallbackCloud) cloudConfig?.model else it.modelName,
+                            status = if (fallbackCloud) {
+                                "Model lokal gagal dimuat · kembali ke Cloud API"
+                            } else {
+                                "Model lokal gagal dimuat: ${error.message ?: error.javaClass.simpleName}"
+                            },
+                            statusIsError = true,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Local mode switch failed", error = e)
                 _uiState.update {
                     it.copy(
-                        isBusy = false,
-                        useCloudApi = fallbackCloud,
-                        isModelReady = fallbackCloud,
-                        modelName = if (fallbackCloud) cloudConfig?.model else it.modelName,
-                        status = if (fallbackCloud) {
-                            "Model lokal gagal dimuat · kembali ke Cloud API"
-                        } else {
-                            "Model lokal gagal dimuat: ${error.message ?: error.javaClass.simpleName}"
-                        },
+                        status = "Gagal beralih ke mode lokal: ${e.message ?: e.javaClass.simpleName}",
                         statusIsError = true,
                     )
                 }
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
             }
         }
     }
@@ -1200,6 +1319,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { cloudApiKeyStore.clear() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 LumiDiagnostics.record(appContext, "Cloud API delete failed", error = e)
                 _uiState.update {
@@ -1247,7 +1368,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     statusIsError = false,
                 )
             }
-            val error = loadIntoRuntime(localPath, _uiState.value.systemPrompt, preserveConversation = true)
+            val outcome = loadIntoRuntime(localPath, _uiState.value.systemPrompt, preserveConversation = true)
+            val error = outcome.error
             if (error == null) {
                 restoreHistoryOnNextPrompt = _uiState.value.messages.any { it.fromUser }
                 _uiState.update {
@@ -1293,23 +1415,26 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
                 val prompt = _uiState.value.systemPrompt
                 val previousPath = _uiState.value.activeModelPath
-                val loadError = loadIntoRuntime(imported.absolutePath, prompt)
+                val loadOutcome = loadIntoRuntime(imported.absolutePath, prompt)
+                val loadError = loadOutcome.error
 
                 if (loadError == null) {
                     persistActiveModel(imported.absolutePath)
                     appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
                     val models = withContext(Dispatchers.IO) { storage.listModels() }
+                    restoreHistoryFlagAfterReset(loadOutcome.historyCleared)
                     _uiState.update {
-                        it.copy(
-                            isBusy = false,
-                            useCloudApi = false,
-                            isModelReady = true,
-                            activeModelPath = imported.absolutePath,
-                            modelName = imported.name,
-                            messages = listOf(greetingMessage()),
-                            status = "Lumi aktif · mode lokal di perangkat",
-                            statusIsError = false,
-                            models = models,
+                        afterFreshConversation(
+                            it.copy(
+                                isBusy = false,
+                                useCloudApi = false,
+                                isModelReady = true,
+                                activeModelPath = imported.absolutePath,
+                                modelName = imported.name,
+                                models = models,
+                            ),
+                            loadOutcome.historyCleared,
+                            "Lumi aktif · mode lokal di perangkat",
                         )
                     }
                     return@launch
@@ -1319,9 +1444,12 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 // Remove it and try to bring the previous model back.
                 withContext(Dispatchers.IO) { imported.delete() }
                 var rollbackOk = false
+                var rollbackHistoryCleared = false
                 if (previousPath != null && storage.exists(previousPath)) {
                     _uiState.update { it.copy(status = "Gagal memuat model baru · memulihkan model sebelumnya…") }
-                    rollbackOk = loadIntoRuntime(previousPath, prompt) == null
+                    val rollbackOutcome = loadIntoRuntime(previousPath, prompt)
+                    rollbackOk = rollbackOutcome.error == null
+                    rollbackHistoryCleared = rollbackOutcome.historyCleared
                 }
                 if (rollbackOk) {
                     appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
@@ -1334,25 +1462,29 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 }
                 val errorMessage = loadError.message ?: loadError.javaClass.simpleName
                 val models = withContext(Dispatchers.IO) { storage.listModels() }
+                val historyCleared = if (rollbackOk) rollbackHistoryCleared else false
+                restoreHistoryFlagAfterReset(historyCleared)
                 _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        useCloudApi = fallbackCloud,
-                        isModelReady = rollbackOk || fallbackCloud,
-                        activeModelPath = if (rollbackOk) previousPath else null,
-                        modelName = when {
-                            rollbackOk -> previousPath?.let { path -> File(path).name }
-                            fallbackCloud -> cloudConfig?.model
-                            else -> null
-                        },
-                        messages = listOf(greetingMessage()),
-                        status = when {
+                    afterFreshConversation(
+                        it.copy(
+                            isBusy = false,
+                            useCloudApi = fallbackCloud,
+                            isModelReady = rollbackOk || fallbackCloud,
+                            activeModelPath = if (rollbackOk) previousPath else null,
+                            modelName = when {
+                                rollbackOk -> previousPath?.let { path -> File(path).name }
+                                fallbackCloud -> cloudConfig?.model
+                                else -> null
+                            },
+                            models = models,
+                        ),
+                        historyCleared,
+                        when {
                             rollbackOk -> "Gagal memuat model baru ($errorMessage) · model sebelumnya dipulihkan"
                             fallbackCloud -> "Gagal memuat model baru ($errorMessage) · beralih ke Cloud API"
                             else -> "Gagal memuat model baru: $errorMessage"
                         },
-                        statusIsError = true,
-                        models = models,
+                        baseError = true,
                     )
                 }
             } catch (e: CancellationException) {
@@ -1392,70 +1524,132 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         val snapshot = _uiState.value
         if (snapshot.isBusy || snapshot.isGenerating || runtime == null) return
         if (!snapshot.useCloudApi && snapshot.activeModelPath == entry.path && snapshot.isModelReady) return
+        val preserveConversation = ChatSessionPolicy.preserveConversationOnModelSwitch(snapshot.useCloudApi)
 
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(isBusy = true, status = "Memuat ${entry.name}…", statusIsError = false)
-            }
-            val previousPath = _uiState.value.activeModelPath
-            val prompt = _uiState.value.systemPrompt
-            val error = loadIntoRuntime(entry.path, prompt)
+            try {
+                _uiState.update {
+                    it.copy(isBusy = true, status = "Memuat ${entry.name}…", statusIsError = false)
+                }
+                val previousPath = _uiState.value.activeModelPath
+                val prompt = _uiState.value.systemPrompt
+                val outcome = loadIntoRuntime(entry.path, prompt, preserveConversation = preserveConversation)
+                val error = outcome.error
 
-            if (error == null) {
-                persistActiveModel(entry.path)
-                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+                if (error == null) {
+                    persistActiveModel(entry.path)
+                    appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+                    val models = withContext(Dispatchers.IO) { storage.listModels() }
+                    if (preserveConversation) {
+                        restoreHistoryOnNextPrompt = _uiState.value.messages.any { it.fromUser }
+                        _uiState.update {
+                            it.copy(
+                                useCloudApi = false,
+                                isModelReady = true,
+                                activeModelPath = entry.path,
+                                modelName = entry.name,
+                                status = "Lumi aktif · mode lokal di perangkat",
+                                statusIsError = false,
+                                models = models,
+                            )
+                        }
+                    } else {
+                        restoreHistoryFlagAfterReset(outcome.historyCleared)
+                        _uiState.update {
+                            afterFreshConversation(
+                                it.copy(
+                                    useCloudApi = false,
+                                    isModelReady = true,
+                                    activeModelPath = entry.path,
+                                    modelName = entry.name,
+                                    models = models,
+                                ),
+                                outcome.historyCleared,
+                                "Lumi aktif · mode lokal di perangkat",
+                            )
+                        }
+                    }
+                    return@launch
+                }
+
+                var rollbackOk = false
+                var rollbackHistoryCleared = false
+                if (previousPath != null && previousPath != entry.path && storage.exists(previousPath)) {
+                    val rollbackOutcome = loadIntoRuntime(
+                        previousPath,
+                        prompt,
+                        preserveConversation = preserveConversation,
+                    )
+                    rollbackOk = rollbackOutcome.error == null
+                    rollbackHistoryCleared = rollbackOutcome.historyCleared
+                }
+                if (rollbackOk) {
+                    appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+                } else {
+                    persistActiveModel(null)
+                }
+                val fallbackCloud = !rollbackOk && cloudConfig != null
+                if (fallbackCloud) {
+                    appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
+                }
+                val errorMessage = error.message ?: error.javaClass.simpleName
                 val models = withContext(Dispatchers.IO) { storage.listModels() }
+                val baseStatus = when {
+                    rollbackOk -> "Gagal memuat ${entry.name} ($errorMessage) · model sebelumnya dipulihkan"
+                    fallbackCloud -> "Gagal memuat ${entry.name} ($errorMessage) · beralih ke Cloud API"
+                    else -> "Gagal memuat ${entry.name}: $errorMessage"
+                }
+                val historyCleared = if (rollbackOk) rollbackHistoryCleared else false
+                if (preserveConversation) {
+                    restoreHistoryOnNextPrompt = _uiState.value.messages.any { it.fromUser }
+                    _uiState.update {
+                        it.copy(
+                            useCloudApi = fallbackCloud,
+                            isModelReady = rollbackOk || fallbackCloud,
+                            activeModelPath = if (rollbackOk) previousPath else null,
+                            modelName = when {
+                                rollbackOk -> previousPath?.let { path -> File(path).name }
+                                fallbackCloud -> cloudConfig?.model
+                                else -> null
+                            },
+                            status = baseStatus,
+                            statusIsError = true,
+                            models = models,
+                        )
+                    }
+                } else {
+                    restoreHistoryFlagAfterReset(historyCleared)
+                    _uiState.update {
+                        afterFreshConversation(
+                            it.copy(
+                                useCloudApi = fallbackCloud,
+                                isModelReady = rollbackOk || fallbackCloud,
+                                activeModelPath = if (rollbackOk) previousPath else null,
+                                modelName = when {
+                                    rollbackOk -> previousPath?.let { path -> File(path).name }
+                                    fallbackCloud -> cloudConfig?.model
+                                    else -> null
+                                },
+                                models = models,
+                            ),
+                            historyCleared,
+                            baseStatus,
+                            baseError = true,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Model switch failed", error = e)
                 _uiState.update {
                     it.copy(
-                        isBusy = false,
-                        useCloudApi = false,
-                        isModelReady = true,
-                        activeModelPath = entry.path,
-                        modelName = entry.name,
-                        messages = listOf(greetingMessage()),
-                        status = "Lumi aktif · mode lokal di perangkat",
-                        statusIsError = false,
-                        models = models,
+                        status = "Gagal memuat ${entry.name}: ${e.message ?: e.javaClass.simpleName}",
+                        statusIsError = true,
                     )
                 }
-                return@launch
-            }
-
-            var rollbackOk = false
-            if (previousPath != null && previousPath != entry.path && storage.exists(previousPath)) {
-                rollbackOk = loadIntoRuntime(previousPath, prompt) == null
-            }
-            if (rollbackOk) {
-                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
-            } else {
-                persistActiveModel(null)
-            }
-            val fallbackCloud = !rollbackOk && cloudConfig != null
-            if (fallbackCloud) {
-                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = true }
-            }
-            val errorMessage = error.message ?: error.javaClass.simpleName
-            val models = withContext(Dispatchers.IO) { storage.listModels() }
-            _uiState.update {
-                it.copy(
-                    isBusy = false,
-                    useCloudApi = fallbackCloud,
-                    isModelReady = rollbackOk || fallbackCloud,
-                    activeModelPath = if (rollbackOk) previousPath else null,
-                    modelName = when {
-                        rollbackOk -> previousPath?.let { path -> File(path).name }
-                        fallbackCloud -> cloudConfig?.model
-                        else -> null
-                    },
-                    messages = listOf(greetingMessage()),
-                    status = when {
-                        rollbackOk -> "Gagal memuat ${entry.name} ($errorMessage) · model sebelumnya dipulihkan"
-                        fallbackCloud -> "Gagal memuat ${entry.name} ($errorMessage) · beralih ke Cloud API"
-                        else -> "Gagal memuat ${entry.name}: $errorMessage"
-                    },
-                    statusIsError = true,
-                    models = models,
-                )
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
             }
         }
     }
@@ -1486,20 +1680,31 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 }
                 val deleted = withContext(Dispatchers.IO) { storage.delete(entry.path) }
                 if (!deleted) throw IOException("File model tidak dapat dihapus.")
-                if (wasActive) clearChatHistory()
+                val historyCleared = if (wasActive) clearChatHistory() else true
                 if (wasStoredActive) persistActiveModel(null)
                 val models = withContext(Dispatchers.IO) { storage.listModels() }
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        models = models,
-                        isModelReady = if (wasActive) false else it.isModelReady,
-                        activeModelPath = if (wasStoredActive) null else it.activeModelPath,
-                        modelName = if (wasActive) null else it.modelName,
-                        messages = if (wasActive) listOf(greetingMessage()) else it.messages,
-                        status = if (wasActive) "Model dihapus · Lumi menunggu model baru" else "Model dihapus: ${entry.name}",
-                        statusIsError = false,
-                    )
+                if (wasActive) {
+                    restoreHistoryFlagAfterReset(historyCleared)
+                    _uiState.update {
+                        afterFreshConversation(
+                            it.copy(
+                                models = models,
+                                isModelReady = false,
+                                activeModelPath = null,
+                                modelName = null,
+                            ),
+                            historyCleared,
+                            "Model dihapus · Lumi menunggu model baru",
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            models = models,
+                            status = "Model dihapus: ${entry.name}",
+                            statusIsError = false,
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1507,11 +1712,12 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 LumiDiagnostics.record(appContext, "Model delete failed", error = e)
                 _uiState.update {
                     it.copy(
-                        isBusy = false,
                         status = "Gagal menghapus model: ${e.message ?: e.javaClass.simpleName}",
                         statusIsError = true,
                     )
                 }
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
             }
         }
     }
@@ -1594,91 +1800,132 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     fun discardUnreadableHistoryAndStartNewChat() {
         val snapshot = _uiState.value
         if (!snapshot.historyRecoveryRequired || snapshot.isBusy || snapshot.isGenerating) return
+        _uiState.update {
+            it.copy(
+                isBusy = true,
+                status = "Menyiapkan percakapan baru…",
+                statusIsError = false,
+            )
+        }
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isBusy = true,
-                    status = "Menyiapkan percakapan baru…",
-                    statusIsError = false,
-                )
-            }
-            val cleared = clearChatHistory(explicitUserReset = true)
-            if (!cleared) {
+            try {
+                if (!clearChatHistory(explicitUserReset = true)) return@launch
+                resetRuntimeForNewChat()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "New chat failed", error = e)
+                _uiState.update {
+                    it.copy(
+                        status = "Gagal memulai percakapan baru: ${e.message ?: e.javaClass.simpleName}",
+                        statusIsError = true,
+                    )
+                }
+            } finally {
                 _uiState.update { it.copy(isBusy = false) }
-                return@launch
             }
-            _uiState.update {
-                it.copy(
-                    isBusy = false,
-                    messages = listOf(greetingMessage()),
-                    status = "Riwayat lama diganti atas permintaanmu.",
-                    statusIsError = false,
-                )
-            }
-            startNewChat()
         }
     }
 
     fun startNewChat() {
         val snapshot = _uiState.value
         if (snapshot.historyRecoveryRequired || snapshot.isBusy || snapshot.isGenerating) return
-        if (snapshot.useCloudApi && cloudEngine != null) {
-            viewModelScope.launch { clearChatHistory() }
+        _uiState.update {
+            it.copy(
+                isBusy = true,
+                status = "Memulai percakapan baru…",
+                statusIsError = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                if (!clearChatHistory()) {
+                    _uiState.update {
+                        it.copy(
+                            status = "Gagal memulai percakapan baru; riwayat lama dipertahankan.",
+                            statusIsError = true,
+                        )
+                    }
+                    return@launch
+                }
+                resetRuntimeForNewChat()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "New chat failed", error = e)
+                _uiState.update {
+                    it.copy(
+                        status = "Gagal memulai percakapan baru: ${e.message ?: e.javaClass.simpleName}",
+                        statusIsError = true,
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    /**
+     * Assumes the persisted transcript was already cleared by the caller.
+     * Resets the cloud/local runtime as needed and presents the greeting only
+     * after every prior step succeeded.
+     */
+    private suspend fun resetRuntimeForNewChat() {
+        val current = _uiState.value
+        if (current.useCloudApi && cloudEngine != null) {
             restoreHistoryOnNextPrompt = false
             _uiState.update {
                 it.copy(
                     messages = listOf(greetingMessage()),
-                    status = "Percakapan cloud baru · ${cloudConfig?.provider?.displayName}",
+                    status = "Percakapan cloud baru · ${cloudConfig?.provider?.displayName ?: it.cloudProvider.displayName}",
                     statusIsError = false,
                 )
             }
             return
         }
-        val path = snapshot.activeModelPath
+        val path = current.activeModelPath
         if (path == null || !runtimeLoaded || runtime == null) {
             restoreHistoryOnNextPrompt = false
-            viewModelScope.launch { clearChatHistory() }
-            _uiState.update { it.copy(messages = listOf(greetingMessage())) }
+            _uiState.update {
+                it.copy(
+                    messages = listOf(greetingMessage()),
+                    status = "Percakapan baru",
+                    statusIsError = false,
+                )
+            }
             return
         }
-
-        viewModelScope.launch {
-            clearChatHistory()
+        val outcome = try {
+            withContext(Dispatchers.IO) { runtime.resetConversation() }
+            RuntimeLoadOutcome(error = null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Fall back to reloading the model if fast conversation reset fails.
+            loadIntoRuntime(path, current.systemPrompt)
+        }
+        if (outcome.error == null) {
+            restoreHistoryOnNextPrompt = false
             _uiState.update {
-                it.copy(isBusy = true, status = "Memulai percakapan baru…", statusIsError = false)
+                it.copy(
+                    isModelReady = true,
+                    messages = listOf(greetingMessage()),
+                    status = "Percakapan baru · model aktif",
+                    statusIsError = false,
+                )
             }
-            val error = try {
-                withContext(Dispatchers.IO) { runtime.resetConversation() }
-                null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Fall back to reloading the model if fast conversation reset fails.
-                loadIntoRuntime(path, snapshot.systemPrompt)
-            }
-            if (error == null) {
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        isModelReady = true,
-                        messages = listOf(greetingMessage()),
-                        status = "Percakapan baru · model aktif",
-                        statusIsError = false,
-                    )
-                }
-            } else {
-                persistActiveModel(null)
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        isModelReady = false,
-                        activeModelPath = null,
-                        modelName = null,
-                        messages = listOf(greetingMessage()),
-                        status = "Gagal memuat ulang model: ${error.message ?: error.javaClass.simpleName}",
-                        statusIsError = true,
-                    )
-                }
+        } else {
+            persistActiveModel(null)
+            restoreHistoryOnNextPrompt = false
+            _uiState.update {
+                it.copy(
+                    isModelReady = false,
+                    activeModelPath = null,
+                    modelName = null,
+                    messages = listOf(greetingMessage()),
+                    status = "Gagal memuat ulang model: ${outcome.error.message ?: outcome.error.javaClass.simpleName}",
+                    statusIsError = true,
+                )
             }
         }
     }
@@ -1688,32 +1935,44 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         val path = snapshot.activeModelPath ?: return
         if (snapshot.isBusy || snapshot.isGenerating || runtime == null) return
 
+        _uiState.update {
+            it.copy(isBusy = true, status = "Memuat ulang model…", statusIsError = false)
+        }
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(isBusy = true, status = "Memuat ulang model…", statusIsError = false)
-            }
-            val error = loadIntoRuntime(path, snapshot.systemPrompt)
-            if (error == null) {
-                appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        useCloudApi = false,
-                        isModelReady = true,
-                        messages = listOf(greetingMessage()),
-                        status = "Model dimuat ulang · percakapan baru",
-                        statusIsError = false,
-                    )
+            try {
+                val outcome = loadIntoRuntime(path, snapshot.systemPrompt)
+                val loadError = outcome.error
+                if (loadError == null) {
+                    appContext.lumiDataStore.edit { it[LumiPrefKeys.USE_CLOUD_API] = false }
+                    restoreHistoryFlagAfterReset(outcome.historyCleared)
+                    _uiState.update {
+                        afterFreshConversation(
+                            it.copy(useCloudApi = false, isModelReady = true),
+                            outcome.historyCleared,
+                            "Model dimuat ulang · percakapan baru",
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isModelReady = false,
+                            status = "Gagal memuat ulang model: ${loadError.message ?: loadError.javaClass.simpleName}",
+                            statusIsError = true,
+                        )
+                    }
                 }
-            } else {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Model reload failed", error = e)
                 _uiState.update {
                     it.copy(
-                        isBusy = false,
-                        isModelReady = false,
-                        status = "Gagal memuat ulang model: ${error.message ?: error.javaClass.simpleName}",
+                        status = "Gagal memuat ulang model: ${e.message ?: e.javaClass.simpleName}",
                         statusIsError = true,
                     )
                 }
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
             }
         }
     }
@@ -1724,83 +1983,110 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         if (prompt.isEmpty() || snapshot.isBusy || snapshot.isGenerating) return
         if (prompt == snapshot.systemPrompt) return
 
+        _uiState.update {
+            it.copy(isBusy = true, status = "Menyimpan prompt Lumi…", statusIsError = false)
+        }
         viewModelScope.launch {
-            val previousPrompt = snapshot.systemPrompt
-            val activePath = snapshot.activeModelPath
-            persistPrompt(prompt)
-            _uiState.update { it.copy(systemPrompt = prompt) }
-
-            if (snapshot.useCloudApi) {
-                cloudEngine?.updateSystemPrompt(prompt)
-                _uiState.update { it.copy(status = "System prompt cloud diperbarui", statusIsError = false) }
-                return@launch
-            }
-
-            if (activePath == null || !runtimeLoaded || runtime == null) {
-                _uiState.update {
-                    it.copy(
-                        status = if (it.isModelReady) "Prompt Lumi disimpan · berlaku saat model dimuat" else "Prompt Lumi disimpan · belum ada model",
-                        statusIsError = false,
-                    )
+            try {
+                val previousPrompt = snapshot.systemPrompt
+                val activePath = snapshot.activeModelPath
+                if (!persistPrompt(prompt)) {
+                    _uiState.update {
+                        it.copy(
+                            status = "Gagal menyimpan system prompt ke penyimpanan lokal",
+                            statusIsError = true,
+                        )
+                    }
+                    return@launch
                 }
-                return@launch
-            }
+                _uiState.update { it.copy(systemPrompt = prompt) }
 
-            _uiState.update {
-                it.copy(isBusy = true, status = "Memperbarui prompt Lumi…", statusIsError = false)
-            }
-            val error = try {
-                withContext(Dispatchers.IO) { runtime.replaceSystemPrompt(prompt) }
-                null
+                if (snapshot.useCloudApi) {
+                    cloudEngine?.updateSystemPrompt(prompt)
+                    _uiState.update { it.copy(status = "System prompt cloud diperbarui", statusIsError = false) }
+                    return@launch
+                }
+
+                if (activePath == null || !runtimeLoaded || runtime == null) {
+                    _uiState.update {
+                        it.copy(
+                            status = if (it.isModelReady) "Prompt Lumi disimpan · berlaku saat model dimuat" else "Prompt Lumi disimpan · belum ada model",
+                            statusIsError = false,
+                        )
+                    }
+                    return@launch
+                }
+
+                _uiState.update {
+                    it.copy(status = "Memperbarui prompt Lumi…", statusIsError = false)
+                }
+                val outcome = try {
+                    withContext(Dispatchers.IO) { runtime.replaceSystemPrompt(prompt) }
+                    val cleared = clearChatHistory()
+                    RuntimeLoadOutcome(error = null, historyCleared = cleared)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Fall back to reloading the model if in-place prompt replacement fails.
+                    loadIntoRuntime(activePath, prompt)
+                }
+                val outcomeError = outcome.error
+                if (outcomeError == null) {
+                    restoreHistoryFlagAfterReset(outcome.historyCleared)
+                    _uiState.update {
+                        afterFreshConversation(
+                            it.copy(isModelReady = true),
+                            outcome.historyCleared,
+                            "Kepribadian Lumi diperbarui · percakapan dimulai ulang",
+                        )
+                    }
+                    return@launch
+                }
+
+                // Roll back to the previous prompt if the model rejects the new one.
+                val rollbackPersisted = persistPrompt(previousPrompt)
+                _uiState.update { it.copy(systemPrompt = previousPrompt) }
+                val rollbackOutcome = loadIntoRuntime(activePath, previousPrompt)
+                val rollbackError = rollbackOutcome.error
+                restoreHistoryFlagAfterReset(rollbackOutcome.historyCleared)
+                if (rollbackError == null) {
+                    val baseStatus = "Prompt Lumi gagal diterapkan (${outcomeError.message ?: outcomeError.javaClass.simpleName}) · prompt lama dipulihkan" +
+                        if (rollbackPersisted) "" else " (namun gagal disimpan ke preferensi)"
+                    _uiState.update {
+                        afterFreshConversation(
+                            it.copy(isModelReady = true),
+                            rollbackOutcome.historyCleared,
+                            baseStatus,
+                            baseError = true,
+                        )
+                    }
+                } else {
+                    persistActiveModel(null)
+                    _uiState.update {
+                        afterFreshConversation(
+                            it.copy(
+                                isModelReady = false,
+                                activeModelPath = null,
+                                modelName = null,
+                            ),
+                            rollbackOutcome.historyCleared,
+                            "Gagal memuat ulang model: ${rollbackError.message ?: rollbackError.javaClass.simpleName}",
+                            baseError = true,
+                        )
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // Fall back to reloading the model if in-place prompt replacement fails.
-                loadIntoRuntime(activePath, prompt)
-            }
-            if (error == null) {
-                clearChatHistory()
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "System prompt update failed", error = e)
                 _uiState.update {
                     it.copy(
-                        isBusy = false,
-                        isModelReady = true,
-                        messages = listOf(greetingMessage()),
-                        status = "Kepribadian Lumi diperbarui · percakapan dimulai ulang",
-                        statusIsError = false,
-                    )
-                }
-                return@launch
-            }
-
-            // Roll back to the previous prompt if the model rejects the new one.
-            persistPrompt(previousPrompt)
-            _uiState.update { it.copy(systemPrompt = previousPrompt) }
-            val rollbackError = loadIntoRuntime(activePath, previousPrompt)
-            if (rollbackError == null) {
-                clearChatHistory()
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        isModelReady = true,
-                        messages = listOf(greetingMessage()),
-                        status = "Prompt Lumi gagal diterapkan (${error.message ?: error.javaClass.simpleName}) · prompt lama dipulihkan",
+                        status = "Gagal memperbarui prompt Lumi: ${e.message ?: e.javaClass.simpleName}",
                         statusIsError = true,
                     )
                 }
-            } else {
-                clearChatHistory()
-                persistActiveModel(null)
-                _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        isModelReady = false,
-                        activeModelPath = null,
-                        modelName = null,
-                        messages = listOf(greetingMessage()),
-                        status = "Gagal memuat ulang model: ${rollbackError.message ?: rollbackError.javaClass.simpleName}",
-                        statusIsError = true,
-                    )
-                }
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
             }
         }
     }
@@ -1809,35 +2095,41 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         saveSystemPrompt(DEFAULT_SYSTEM_PROMPT)
     }
 
+    private suspend fun <T> attemptLoad(event: String, block: suspend () -> T): Result<T> =
+        try {
+            withContext(Dispatchers.IO) { Result.success(block()) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LumiDiagnostics.record(appContext, event, error = e)
+            Result.failure(e)
+        }
+
     private suspend fun initialize() {
         // These stores are independent. Load them concurrently so cold startup
         // does not pay the sum of several unrelated disk/Keystore round trips.
         val startup = coroutineScope {
-            val cleanup = async(Dispatchers.IO) { storage.cleanupStaleParts() }
-            val memories = async(Dispatchers.IO) {
-                runCatching { memoryStore.load() }
-                    .onFailure { LumiDiagnostics.record(appContext, "Memory load failed", error = it) }
-                    .getOrDefault(emptyList())
+            val cleanup = async(Dispatchers.IO) {
+                try {
+                    storage.cleanupStaleParts()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    LumiDiagnostics.record(appContext, "Model storage cleanup failed", error = e)
+                }
             }
-            val relationship = async(Dispatchers.IO) {
-                runCatching { relationshipStore.load() }
-                    .onFailure { LumiDiagnostics.record(appContext, "Relationship memory load failed", error = it) }
-                    .getOrDefault(RelationshipProfile())
+            val memories = async { attemptLoad("Memory load failed") { memoryStore.load() } }
+            val relationship = async {
+                attemptLoad("Relationship memory load failed") { relationshipStore.load() }
             }
-            val personality = async(Dispatchers.IO) {
-                runCatching { personalityStore.loadPreferences() }
-                    .onFailure { LumiDiagnostics.record(appContext, "Personality preference load failed", error = it) }
-                    .getOrDefault(LumiPersonalityPreferences())
+            val personality = async {
+                attemptLoad("Personality preference load failed") { personalityStore.loadPreferences() }
             }
-            val behavior = async(Dispatchers.IO) {
-                runCatching { personalityStore.loadState() }
-                    .onFailure { LumiDiagnostics.record(appContext, "Behavior state load failed", error = it) }
-                    .getOrDefault(LumiEmotionalState())
+            val behavior = async {
+                attemptLoad("Behavior state load failed") { personalityStore.loadState() }
             }
-            val initiative = async(Dispatchers.IO) {
-                runCatching { initiativeStore.loadSnapshot() }
-                    .onFailure { LumiDiagnostics.record(appContext, "Initiative context load failed", error = it) }
-                    .getOrDefault(LumiInitiativeSnapshot())
+            val initiative = async {
+                attemptLoad("Initiative context load failed") { initiativeStore.loadSnapshot() }
             }
             val history = async(Dispatchers.IO) {
                 try {
@@ -1849,30 +2141,51 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     emptyList<ChatMessage>() to (error.message ?: error.javaClass.simpleName)
                 }
             }
-            val reminders = async(Dispatchers.IO) {
-                runCatching { reminderStore.loadAll() }
-                    .onFailure { LumiDiagnostics.record(appContext, "Reminder load failed", error = it) }
-                    .getOrDefault(emptyList())
-            }
+            val reminders = async { attemptLoad("Reminder load failed") { reminderStore.loadAll() } }
 
-            // Cleanup is still completed before model discovery; each store keeps
-            // its previous fallback behavior if its own read fails.
             cleanup.await()
+            val memoriesResult = memories.await()
+            val relationshipResult = relationship.await()
+            val personalityResult = personality.await()
+            val behaviorResult = behavior.await()
+            val initiativeResult = initiative.await()
             val historyResult = history.await()
+            val remindersResult = reminders.await()
+            val failedStores = buildList {
+                if (memoriesResult.isFailure) add("memori")
+                if (relationshipResult.isFailure) add("profil hubungan")
+                if (personalityResult.isFailure) add("preferensi kepribadian")
+                if (behaviorResult.isFailure) add("state perilaku")
+                if (initiativeResult.isFailure) add("konteks inisiatif")
+                if (remindersResult.isFailure) add("pengingat")
+            }
             StartupLoadResult(
-                memories = memories.await(),
-                relationship = relationship.await(),
-                personality = personality.await(),
-                behavior = behavior.await(),
-                initiative = initiative.await(),
+                memories = memoriesResult.getOrDefault(emptyList()),
+                relationship = relationshipResult.getOrDefault(RelationshipProfile()),
+                personality = personalityResult.getOrDefault(LumiPersonalityPreferences()),
+                behavior = behaviorResult.getOrDefault(LumiEmotionalState()),
+                initiative = initiativeResult.getOrDefault(LumiInitiativeSnapshot()),
                 restoredMessages = historyResult.first,
                 historyRecoveryError = historyResult.second,
-                reminders = reminders.await(),
+                reminders = remindersResult.getOrDefault(emptyList()),
+                failedStores = failedStores,
+                memoriesHealthy = memoriesResult.isSuccess,
+                relationshipHealthy = relationshipResult.isSuccess,
+                personalityHealthy = personalityResult.isSuccess,
+                behaviorHealthy = behaviorResult.isSuccess,
+                remindersHealthy = remindersResult.isSuccess,
+                initiativeHealthy = initiativeResult.isSuccess,
             )
         }
 
         savedMemories = startup.memories
         relationshipProfile = startup.relationship
+        memoryStorageHealthy = startup.memoriesHealthy
+        relationshipStorageHealthy = startup.relationshipHealthy
+        personalityPreferencesHealthy = startup.personalityHealthy
+        behaviorStateHealthy = startup.behaviorHealthy
+        initiativeStorageHealthy = startup.initiativeHealthy
+        val failedStores = startup.failedStores.toMutableList()
         val loadedPersonality = startup.personality
         val loadedBehavior = startup.behavior
         val restoredMessages = startup.restoredMessages
@@ -1889,18 +2202,20 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         restoreHistoryOnNextPrompt = historyRecoveryError == null &&
             restoredMessages.any { it.fromUser }
         val nowMillis = System.currentTimeMillis()
-        val restoredReminders = loadedReminders.filter { it.triggerAtMillis > nowMillis }
-        if (restoredReminders.size != loadedReminders.size) {
-            runCatching {
-                withContext(Dispatchers.IO) { reminderStore.saveAll(restoredReminders) }
+        // Re-arm future reminders and notify overdue ones; a reminder stays
+        // persisted until Android accepts its notification. Unreadable
+        // reminder storage is never rewritten because its load failed closed.
+        val restoredReminders = if (startup.remindersHealthy) {
+            try {
+                withContext(Dispatchers.IO) { LumiReminderScheduler.rescheduleAll(appContext) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Reminder reschedule failed", error = e)
+                loadedReminders
             }
-                .onFailure { LumiDiagnostics.record(appContext, "Stale reminder cleanup failed", error = it) }
-        }
-        withContext(Dispatchers.IO) {
-            restoredReminders.forEach { reminder ->
-                runCatching { LumiReminderScheduler.schedule(appContext, reminder) }
-                    .onFailure { LumiDiagnostics.record(appContext, "Reminder reschedule failed", error = it) }
-            }
+        } else {
+            loadedReminders
         }
         _uiState.update {
             it.copy(
@@ -1918,20 +2233,29 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             )
         }
         stateLoaded = true
-        runCatching {
-            withContext(Dispatchers.IO) {
-                LumiInitiativeScheduler.refresh(
-                    appContext,
-                    loadedPersonality,
-                    loadedBehavior,
-                    initiativeSnapshot,
-                    nowMillis,
-                )
+        if (initiativeStorageHealthy) {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    LumiInitiativeScheduler.refresh(
+                        appContext,
+                        loadedPersonality,
+                        loadedBehavior,
+                        initiativeSnapshot,
+                        nowMillis,
+                    )
+                }
+            }.onFailure {
+                LumiDiagnostics.record(appContext, "Initiative schedule failed", error = it)
             }
-        }.onFailure {
-            LumiDiagnostics.record(appContext, "Initiative schedule failed", error = it)
+        } else {
+            LumiDiagnostics.record(
+                appContext,
+                "Initiative schedule skipped because stored context is unreadable",
+            )
         }
         val prefs = readPrefs()
+        preferencesLoaded = prefs != null
+        if (prefs == null) failedStores += "preferensi"
         val restoredMood = LumiEmotionEngine.restore(
             emotionName = prefs?.get(LumiPrefKeys.MOOD_EMOTION),
             intensity = prefs?.get(LumiPrefKeys.MOOD_INTENSITY),
@@ -1940,8 +2264,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             nowMillis = System.currentTimeMillis(),
         )
         _uiState.update { it.copy(mood = restoredMood) }
-        if (prefs?.get(LumiPrefKeys.MOOD_EMOTION) != restoredMood.emotion.name ||
-            prefs?.get(LumiPrefKeys.MOOD_UPDATED_AT) != restoredMood.updatedAtMillis
+        if (prefs != null &&
+            (prefs.get(LumiPrefKeys.MOOD_EMOTION) != restoredMood.emotion.name ||
+                prefs.get(LumiPrefKeys.MOOD_UPDATED_AT) != restoredMood.updatedAtMillis)
         ) {
             persistMood(restoredMood)
         }
@@ -1952,23 +2277,42 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             LumiPersona.isLegacyDefaultPrompt(storedPrompt) -> DEFAULT_SYSTEM_PROMPT
             else -> storedPrompt
         }
-        if (savedPrompt != storedPrompt ||
-            prefs?.get(LumiPrefKeys.SYSTEM_PROMPT_VERSION) != LumiPersona.VERSION
+        if (PersistenceHealthPolicy.preferenceWriteAllowed(preferencesLoaded) &&
+            (savedPrompt != storedPrompt ||
+                prefs.get(LumiPrefKeys.SYSTEM_PROMPT_VERSION) != LumiPersona.VERSION)
         ) {
             persistPrompt(savedPrompt)
         }
         val storedPath = prefs?.get(LumiPrefKeys.ACTIVE_MODEL_PATH)
         val savedPath = storedPath?.takeIf { storage.exists(it) }
         val models = withContext(Dispatchers.IO) { storage.listModels() }
-        cloudConfig = withContext(Dispatchers.IO) { cloudApiKeyStore.load() }
-        cloudEngine = cloudConfig?.let { CloudLlmEngine(it, savedPrompt) }
+        val cloudLoad = attemptLoad("Cloud API profile load failed") { cloudApiKeyStore.load() }
+        val cloudLoadFailed = cloudLoad.isFailure
+        if (cloudLoadFailed) failedStores += "profil API"
+        cloudConfig = cloudLoad.getOrNull()
+        cloudEngine = cloudConfig?.let { config ->
+            try {
+                CloudLlmEngine(config, savedPrompt)
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Cloud API engine setup failed", error = e)
+                failedStores += "profil API"
+                null
+            }
+        }
         val useCloud = prefs?.get(LumiPrefKeys.USE_CLOUD_API) == true && cloudConfig != null
+        val storageWarning = PersistenceHealthPolicy.warning(failedStores)
+        val warningSuffix = storageWarning?.let { " · $it" }.orEmpty()
+        val storageWarningIsError = storageWarning != null
 
         _uiState.update {
             it.copy(
                 cloudConfigured = cloudConfig != null,
                 cloudApiSaving = false,
-                cloudApiError = null,
+                cloudApiError = if (cloudLoadFailed) {
+                    "Profil API tersimpan tidak dapat dibaca; konfigurasi lama dipertahankan."
+                } else {
+                    null
+                },
                 useCloudApi = useCloud,
                 cloudProvider = cloudConfig?.provider ?: CloudApiProvider.OPENAI,
                 cloudModel = cloudConfig?.model ?: CloudApiProvider.OPENAI.defaultModel,
@@ -1985,8 +2329,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     models = models,
                     activeModelPath = savedPath,
                     modelName = cloudConfig?.model,
-                    status = "Lumi aktif · cloud ${cloudConfig?.provider?.displayName} · API key tersimpan ✓",
-                    statusIsError = false,
+                    status = "Lumi aktif · cloud ${cloudConfig?.provider?.displayName} · API key tersimpan ✓$warningSuffix",
+                    statusIsError = storageWarningIsError,
                 )
             }
             return
@@ -1999,7 +2343,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     engineAvailable = false,
                     systemPrompt = savedPrompt,
                     models = models,
-                    status = "Roh Lumi belum bisa bangun · periksa logcat",
+                    status = "Roh Lumi belum bisa bangun · periksa logcat$warningSuffix",
                     statusIsError = true,
                 )
             }
@@ -2016,12 +2360,12 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     models = models,
                     activeModelPath = null,
                     modelName = null,
-                    status = if (models.isEmpty()) {
+                    status = (if (models.isEmpty()) {
                         "Lumi siap · belum ada model"
                     } else {
                         "Lumi siap · pilih atau impor model"
-                    },
-                    statusIsError = false,
+                    }) + warningSuffix,
+                    statusIsError = storageWarningIsError,
                 )
             }
             return
@@ -2038,7 +2382,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 statusIsError = false,
             )
         }
-        val error = loadIntoRuntime(savedPath, savedPrompt, preserveConversation = true)
+        val outcome = loadIntoRuntime(savedPath, savedPrompt, preserveConversation = true)
+        val error = outcome.error
         if (error == null) {
             // Keep the transcript restored before model loading. Replacing it with
             // a greeting here made every relaunch appear to erase chat history.
@@ -2046,8 +2391,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     isBusy = false,
                     isModelReady = true,
-                    status = "Lumi aktif · mode lokal di perangkat",
-                    statusIsError = false,
+                    status = "Lumi aktif · mode lokal di perangkat$warningSuffix",
+                    statusIsError = storageWarningIsError,
                 )
             }
         } else {
@@ -2060,18 +2405,13 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     modelName = null,
                     // Keep the decrypted transcript visible even when the model
                     // cannot be loaded; a runtime failure must not look like data loss.
-                    status = "Gagal memuat model terakhir (${error.message ?: error.javaClass.simpleName}) · pilih model untuk memuat ulang",
+                    status = "Gagal memuat model terakhir (${error.message ?: error.javaClass.simpleName}) · pilih model untuk memuat ulang$warningSuffix",
                     statusIsError = true,
                 )
             }
         }
     }
 
-    /**
-     * Unloads whatever the runtime currently holds and loads [path] with [prompt].
-     * Returns null on success or the failure. Callers are responsible for updating
-     * UI state; [runtimeLoaded] always reflects what happened here.
-     */
     private suspend fun saveChatHistory() {
         try {
             chatHistoryMutex.withLock {
@@ -2133,6 +2473,40 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun restoreHistoryFlagAfterReset(historyCleared: Boolean) {
+        restoreHistoryOnNextPrompt = if (ChatSessionPolicy.canResetVisibleTranscript(historyCleared)) {
+            false
+        } else {
+            ChatSessionPolicy.shouldRestoreHistoryOnNextPrompt(
+                historyPreserved = true,
+                hasUserMessages = _uiState.value.messages.any { it.fromUser },
+            )
+        }
+    }
+
+    /**
+     * Presents the greeting only when clearing the persisted transcript
+     * succeeded; otherwise keeps the old transcript visible so UI and disk
+     * never disagree.
+     */
+    private fun afterFreshConversation(
+        state: ChatUiState,
+        historyCleared: Boolean,
+        baseStatus: String,
+        baseError: Boolean = false,
+    ): ChatUiState {
+        val resetVisible = ChatSessionPolicy.canResetVisibleTranscript(historyCleared)
+        return state.copy(
+            messages = if (resetVisible) listOf(greetingMessage()) else state.messages,
+            status = if (resetVisible) {
+                baseStatus
+            } else {
+                "$baseStatus · riwayat lama belum bisa dihapus, riwayat dipertahankan"
+            },
+            statusIsError = baseError || !resetVisible,
+        )
+    }
+
     private fun recordPerformance(event: String) {
         LumiPerformance.record(event)
         viewModelScope.launch(Dispatchers.IO) {
@@ -2140,13 +2514,20 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * Unloads whatever the runtime currently holds and loads [path] with [prompt].
+     * Callers are responsible for updating UI state; [runtimeLoaded] always
+     * reflects what happened here. When [preserveConversation] is false the
+     * outcome reports whether the old transcript was actually cleared.
+     */
     private suspend fun loadIntoRuntime(
         path: String,
         prompt: String,
         preserveConversation: Boolean = false,
-    ): Throwable? {
+    ): RuntimeLoadOutcome {
         modelLoadStartMs = System.currentTimeMillis()
-        val engine = runtime ?: return IllegalStateException("Native runtime tidak tersedia")
+        val engine = runtime
+            ?: return RuntimeLoadOutcome(IllegalStateException("Native runtime tidak tersedia"))
         val modelFile = File(path)
         val preflightError = withContext(Dispatchers.IO) {
             if (!modelFile.isFile) return@withContext IOException("File model tidak ditemukan.")
@@ -2162,15 +2543,21 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             }
             null
         }
-        if (preflightError != null) return preflightError
+        if (preflightError != null) return RuntimeLoadOutcome(preflightError)
 
-        val isCold = !runtimeLoaded
+        val isCold = ChatSessionPolicy.isColdModelLoad(runtimeLoaded)
         return try {
             engine.unloadModel()
             engine.loadModel(path, prompt)
             runtimeLoaded = true
             hasGeneratedSinceModelLoad = false
-            if (!preserveConversation) clearChatHistory()
+            val historyCleared = if (preserveConversation) true else clearChatHistory()
+            if (!preserveConversation && !historyCleared) {
+                restoreHistoryOnNextPrompt = ChatSessionPolicy.shouldRestoreHistoryOnNextPrompt(
+                    historyPreserved = true,
+                    hasUserMessages = _uiState.value.messages.any { it.fromUser },
+                )
+            }
             val loadMs = System.currentTimeMillis() - modelLoadStartMs
             val initTotal = System.currentTimeMillis() - initStartMs
             withContext(Dispatchers.IO) {
@@ -2190,7 +2577,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     modelName = modelFile.name,
                 )
             )
-            null
+            RuntimeLoadOutcome(error = null, historyCleared = historyCleared)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -2198,7 +2585,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             withContext(Dispatchers.IO) {
                 LumiDiagnostics.record(appContext, "Model load failed", error = e, modelFile = modelFile)
             }
-            e
+            RuntimeLoadOutcome(error = e, historyCleared = false)
         }
     }
 
@@ -2310,20 +2697,28 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         null
     }
 
-    private suspend fun persistActiveModel(path: String?) {
-        try {
+    private suspend fun persistActiveModel(path: String?): Boolean {
+        if (!PersistenceHealthPolicy.preferenceWriteAllowed(preferencesLoaded)) {
+            LumiDiagnostics.record(appContext, "Active model preference save skipped: preferences unreadable")
+            return false
+        }
+        return try {
             appContext.lumiDataStore.edit { prefs ->
                 if (path == null) prefs.remove(LumiPrefKeys.ACTIVE_MODEL_PATH)
                 else prefs[LumiPrefKeys.ACTIVE_MODEL_PATH] = path
             }
+            true
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // Preference persistence is best effort; it must never break chat.
+            LumiDiagnostics.record(appContext, "Active model preference save failed", error = e)
+            false
         }
     }
 
     private suspend fun persistMood(mood: LumiMoodState) {
+        if (!PersistenceHealthPolicy.preferenceWriteAllowed(preferencesLoaded)) return
         try {
             appContext.lumiDataStore.edit { prefs ->
                 prefs[LumiPrefKeys.MOOD_EMOTION] = mood.emotion.name
@@ -2338,16 +2733,26 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private suspend fun persistPrompt(prompt: String) {
-        try {
+    private suspend fun persistPrompt(prompt: String): Boolean {
+        if (!PersistenceHealthPolicy.preferenceWriteAllowed(preferencesLoaded)) {
+            LumiDiagnostics.record(
+                appContext,
+                "System prompt preference save skipped because preferences are unreadable",
+            )
+            return false
+        }
+        return try {
             appContext.lumiDataStore.edit { prefs ->
                 prefs[LumiPrefKeys.SYSTEM_PROMPT] = prompt
                 prefs[LumiPrefKeys.SYSTEM_PROMPT_VERSION] = LumiPersona.VERSION
             }
+            true
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            // Preference persistence is best effort; it must never break chat.
+        } catch (e: Exception) {
+            // Preference persistence failure is surfaced by explicit prompt edits.
+            LumiDiagnostics.record(appContext, "System prompt preference save failed", error = e)
+            false
         }
     }
 }

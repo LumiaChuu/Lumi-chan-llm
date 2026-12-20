@@ -14,6 +14,7 @@ Model IDs and base URLs are editable in the **API** dialog. Defaults can change 
 ## Configuration and storage
 
 - The profile (provider, base URL, model, API key) is encrypted with AES-256-GCM using an Android Keystore key and stored in app-private SharedPreferences (`lumi_cloud_api_secure`).
+- If stored encrypted values exist but neither copy can be decrypted/parsed, loading fails closed: startup reports the unreadable saved profile and preserves the stored bytes rather than treating the app as unconfigured and overwriting them later. Explicitly deleting the profile is also verified with a synchronous `commit()` and surfaces a failure.
 - A second recovery copy encrypted with a random app-private AES-256-GCM key is stored alongside the Keystore copy. It is used only if the Keystore copy cannot be decrypted (for example after key invalidation across updates/backups). The recovery key lives in the same app-private preferences; this keeps API access working while remaining protected by Android app sandboxing, but it is weaker than Keystore-only protection against a compromised/rooted device.
 - Saves use synchronous `commit()`, then read back and compare the stored profile before success is reported. Any storage/Keystore failure is displayed inside the **API** dialog and in the status bar instead of failing silently.
 - The **API** dialog keeps open while saving, disables controls during verification, shows the real error if saving fails, and displays "API key tersimpan & terenkripsi" when a key is loaded after relaunch.

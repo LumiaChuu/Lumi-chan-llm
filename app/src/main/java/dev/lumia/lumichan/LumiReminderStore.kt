@@ -14,17 +14,28 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 
 /** App-private persistence for Lumi's scheduled reminders. */
 internal class LumiReminderStore(context: Context) {
     private val preferences = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    /**
+     * Returns [] only when no reminder has ever been saved. Unreadable stored
+     * JSON throws instead of looking empty, so a later add/remove cannot
+     * silently overwrite reminders that may still be recoverable.
+     */
     @Synchronized
     fun loadAll(): List<LumiReminder> {
-        val raw = preferences.getString(KEY_REMINDERS, null) ?: return emptyList()
+        val raw = try {
+            preferences.getString(KEY_REMINDERS, null)
+        } catch (error: Exception) {
+            throw IOException("Data pengingat Lumi tidak dapat dibaca; data lama dipertahankan.", error)
+        }
+        val value = raw ?: return emptyList()
         return try {
-            val array = JSONArray(raw)
+            val array = JSONArray(value)
             buildList {
                 for (index in 0 until array.length()) {
                     val item = array.optJSONObject(index) ?: continue
@@ -44,8 +55,8 @@ internal class LumiReminderStore(context: Context) {
                     }
                 }
             }.sortedBy { it.triggerAtMillis }
-        } catch (_: Exception) {
-            emptyList()
+        } catch (error: Exception) {
+            throw IOException("Data pengingat Lumi tidak dapat dibaca; data lama dipertahankan.", error)
         }
     }
 
@@ -93,7 +104,6 @@ internal object LumiReminderScheduler {
     const val EXTRA_ID = "dev.lumia.lumichan.extra.REMINDER_ID"
     const val EXTRA_MESSAGE = "dev.lumia.lumichan.extra.REMINDER_MESSAGE"
     private const val ACTION_REMINDER = "dev.lumia.lumichan.action.REMINDER"
-    private const val MISSED_NOTIFY_WINDOW_MS = 24L * 60L * 60L * 1000L
 
     fun schedule(context: Context, reminder: LumiReminder) {
         val now = System.currentTimeMillis()
@@ -145,29 +155,41 @@ internal object LumiReminderScheduler {
         pendingIntent.cancel()
     }
 
-    /** Re-arms saved reminders after reboot, time changes, or app updates. */
-    fun rescheduleAll(context: Context) {
+    /**
+     * Re-arms saved reminders after reboot, time changes, app updates, or app
+     * startup. A due reminder is consumed only after Android accepted the
+     * notification; otherwise it stays persisted so a later retry can deliver it.
+     */
+    fun rescheduleAll(context: Context): List<LumiReminder> {
         val appContext = context.applicationContext
         val store = LumiReminderStore(appContext)
         val now = System.currentTimeMillis()
         val reminders = store.loadAll()
         for (reminder in reminders) {
-            if (reminder.triggerAtMillis > now) {
-                runCatching { schedule(appContext, reminder) }
-            } else {
-                val expiredBeyondWindow = now - reminder.triggerAtMillis > MISSED_NOTIFY_WINDOW_MS
-                val notified = if (!expiredBeyondWindow) {
-                    runCatching {
+            when (ReminderReschedulePolicy.actionFor(reminder.triggerAtMillis, now)) {
+                ReminderRescheduleAction.SCHEDULE -> runCatching {
+                    schedule(appContext, reminder)
+                }.onFailure {
+                    LumiDiagnostics.record(appContext, "Reminder reschedule failed", error = it)
+                }
+                ReminderRescheduleAction.NOTIFY -> {
+                    val notified = runCatching {
                         LumiNotificationHelper.showReminder(appContext, reminder.id, reminder.message)
                     }.getOrDefault(false)
-                } else {
-                    false
-                }
-                if (expiredBeyondWindow || notified) {
-                    runCatching { store.remove(reminder.id) }
+                    if (ReminderReschedulePolicy.shouldRemoveAfterNotification(notified)) {
+                        runCatching { store.remove(reminder.id) }
+                            .onFailure {
+                                LumiDiagnostics.record(
+                                    appContext,
+                                    "Delivered overdue reminder could not be removed",
+                                    error = it,
+                                )
+                            }
+                    }
                 }
             }
         }
+        return store.loadAll()
     }
 
     private fun pendingIntent(

@@ -102,12 +102,11 @@ internal class LumiAndroidAssistant(private val context: Context) {
     }
 
     private fun openUrl(url: String): LumiActionResult {
-        val safeUrl = url.trim()
-        if (!safeUrl.startsWith("https://", ignoreCase = true) &&
-            !safeUrl.startsWith("http://", ignoreCase = true)
-        ) {
-            return LumiActionResult("Tautannya harus diawali http:// atau https:// ya~", false)
-        }
+        val safeUrl = LumiUrlPolicy.safeWebUrl(url)
+            ?: return LumiActionResult(
+                "Tautannya harus berupa alamat http:// atau https:// yang valid ya~",
+                false,
+            )
         val uri = runCatching { Uri.parse(safeUrl) }.getOrNull()
             ?: return LumiActionResult("Tautan itu tidak bisa aku buka.", false)
         return launch(

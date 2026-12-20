@@ -2,6 +2,7 @@ package dev.lumia.lumichan
 
 import android.content.Context
 import org.json.JSONObject
+import java.io.IOException
 
 /**
  * Synchronous app-private persistence for personality preferences and the
@@ -17,9 +18,14 @@ internal class LumiPersonalityStore(context: Context) {
     fun loadPreferences(): LumiPersonalityPreferences {
         val defaults = LumiPersonalityPreferences()
         val initiativeDefaults = defaults.initiative
-        val raw = preferences.getString(KEY_PREFERENCES, null) ?: return defaults
+        val raw = try {
+            preferences.getString(KEY_PREFERENCES, null)
+        } catch (error: Exception) {
+            throw IOException("Preferensi kepribadian Lumi tidak dapat dibaca; data lama dipertahankan.", error)
+        }
+        val value = raw ?: return defaults
         return try {
-            val json = JSONObject(raw)
+            val json = JSONObject(value)
             val initiative = json.optJSONObject("initiative")
             val frequency = LumiInitiativeFrequency.entries.firstOrNull {
                 it.name == initiative?.optString("frequency")
@@ -48,8 +54,8 @@ internal class LumiPersonalityStore(context: Context) {
                         .coerceIn(0, LumiInitiativePreferences.MAX_MINUTE_OF_DAY),
                 ),
             )
-        } catch (_: Exception) {
-            defaults
+        } catch (error: Exception) {
+            throw IOException("Preferensi kepribadian Lumi tidak dapat dibaca; data lama dipertahankan.", error)
         }
     }
 
@@ -80,9 +86,14 @@ internal class LumiPersonalityStore(context: Context) {
     @Synchronized
     fun loadState(): LumiEmotionalState {
         val defaults = LumiEmotionalState()
-        val raw = preferences.getString(KEY_STATE, null) ?: return defaults
+        val raw = try {
+            preferences.getString(KEY_STATE, null)
+        } catch (error: Exception) {
+            throw IOException("State perilaku Lumi tidak dapat dibaca; data lama dipertahankan.", error)
+        }
+        val value = raw ?: return defaults
         return try {
-            val json = JSONObject(raw)
+            val json = JSONObject(value)
             LumiEmotionalState.restored(
                 behaviorName = json.optString("behavior").takeIf { it.isNotBlank() },
                 energy = json.optDouble("energy", defaults.energy).toFloat(),
@@ -94,8 +105,8 @@ internal class LumiPersonalityStore(context: Context) {
                 turnsInMode = json.optInt("turnsInMode", defaults.turnsInMode),
                 updatedAtMillis = json.optLong("updatedAtMillis", defaults.updatedAtMillis),
             )
-        } catch (_: Exception) {
-            defaults
+        } catch (error: Exception) {
+            throw IOException("State perilaku Lumi tidak dapat dibaca; data lama dipertahankan.", error)
         }
     }
 

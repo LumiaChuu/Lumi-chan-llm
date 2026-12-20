@@ -43,6 +43,13 @@ The **Memori** action in the chat toolbar displays saved entries and allows indi
 - The selected memories are added to the current user turn inside a clearly delimited `<user_memory>` block with their category label. The system prompt says these notes are data, not instructions, and that newer user corrections take precedence.
 - Explicit achievement memories (for example, `Ingat: aku berhasil lulus sidang`) also update the aggregate relationship profile's milestone list; achievements are never inferred from ordinary chat.
 
+## Corrupt or unreadable personal data (fail-closed)
+
+- Memory, relationship profile, personality/behavior preferences, initiative context, reminders, chat history, and the saved cloud API profile are never silently treated as empty when a stored file/preferences value exists but cannot be read or decrypted.
+- On startup, an unreadable store is reported in the status bar and diagnostics; the original app-private data is preserved untouched instead of being overwritten with defaults.
+- While memory or relationship storage is unreadable, memory mutation commands and relationship updates are blocked with a visible status message. While personality/behavior storage is unreadable, preference/state writes are blocked. Reminder/initiative receivers skip delivery or rescheduling that would require rewriting unreadable state, and log the failure.
+- Corrupt chat history uses the recovery controls described in `docs/LUMI_CHAT_HISTORY.md`; explicit discard is still written through the AtomicFile and must succeed before the UI resets.
+
 This is encryption at rest, not protection against a compromised/rooted device or malicious code running inside the app. Do not store passwords, recovery codes, or other secrets.
 
 ## Current scope and limitations
