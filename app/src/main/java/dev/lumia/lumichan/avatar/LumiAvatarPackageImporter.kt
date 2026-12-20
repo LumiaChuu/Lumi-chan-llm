@@ -87,12 +87,12 @@ object LumiAvatarPackageImporter {
 
             try {
                 val extracted = extract(archive, staging, limits)
-                if (extracted.first != null) {
+                if (extracted.failure != null) {
                     deleteRecursively(staging)
-                    return LumiAvatarImportResult.Failure(extracted.first!!)
+                    return LumiAvatarImportResult.Failure(extracted.failure)
                 }
 
-                val manifestPaths = extracted.third
+                val manifestPaths = extracted.manifests
                 if (manifestPaths.size != 1) {
                     deleteRecursively(staging)
                     return LumiAvatarImportResult.Failure(
@@ -109,8 +109,8 @@ object LumiAvatarPackageImporter {
                     packageId = packageId,
                     packageDirectory = destination,
                     modelManifestPath = manifestPaths.single(),
-                    extractedEntries = extracted.second,
-                    totalBytes = extracted.fourth,
+                    extractedEntries = extracted.entries,
+                    totalBytes = extracted.bytes,
                 )
             } catch (_: Exception) {
                 deleteRecursively(staging)
