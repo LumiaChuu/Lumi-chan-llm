@@ -103,7 +103,7 @@ object LumiAvatarModelPackageValidator {
     }
 
     private fun isSafePackageRelativePath(path: String): Boolean {
-        if (path.isBlank() || path.startsWith('/') || '\\\\' in path || '\u0000' in path) {
+        if (path.isBlank() || path.startsWith('/') || '\\' in path || '\u0000' in path) {
             return false
         }
         if (Regex("^[A-Za-z]:").containsMatchIn(path)) return false
