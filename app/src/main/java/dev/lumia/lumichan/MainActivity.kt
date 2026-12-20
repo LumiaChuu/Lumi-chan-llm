@@ -421,7 +421,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                             fontSize = 19.sp,
                         )
                         Text(
-                            text = "Entitas Lumi · ${state.mood.emotion.emoji} ${state.mood.emotion.label} · ${state.behaviorState.behavior.emoji} ${state.behaviorState.behavior.label}",
+                            text = "Entitas Lumi · ${state.mood.emotion.emoji} ${state.mood.emotion.label} · Avatar ${state.avatarState.expression.label} · ${state.behaviorState.behavior.emoji} ${state.behaviorState.behavior.label}",
                             color = Color(0xFF8D6E9E),
                             fontSize = 10.sp,
                             maxLines = 1,

@@ -10,18 +10,18 @@ import dev.lumia.lumichan.LumiMoodState
  * expression-file IDs. A future Cubism adapter must resolve them against
  * the actual exported model manifest.
  */
-enum class LumiAvatarExpression {
-    NEUTRAL,
-    HAPPY,
-    EXCITED,
-    SHY,
-    LAUGHING,
-    SAD,
-    THINKING,
-    CONFUSED,
-    SURPRISED,
-    ANGRY,
-    SLEEPY,
+enum class LumiAvatarExpression(val label: String) {
+    NEUTRAL("Netral"),
+    HAPPY("Senang"),
+    EXCITED("Antusias"),
+    SHY("Malu"),
+    LAUGHING("Tertawa"),
+    SAD("Sedih"),
+    THINKING("Berpikir"),
+    CONFUSED("Bingung"),
+    SURPRISED("Terkejut"),
+    ANGRY("Kesal"),
+    SLEEPY("Mengantuk"),
 }
 
 /**

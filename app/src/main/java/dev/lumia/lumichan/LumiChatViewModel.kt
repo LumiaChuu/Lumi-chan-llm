@@ -16,6 +16,8 @@ import dev.lumia.lumichan.data.ModelStorage
 import dev.lumia.lumichan.data.lumiDataStore
 import dev.lumia.lumichan.gguf.GgufValidator
 import dev.lumia.lumichan.gguf.ModelMemoryGuard
+import dev.lumia.lumichan.avatar.LumiAvatarExpressionMapper
+import dev.lumia.lumichan.avatar.LumiAvatarSemanticState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -72,7 +74,11 @@ data class ChatUiState(
     val cloudProvider: CloudApiProvider = CloudApiProvider.OPENAI,
     val cloudModel: String = CloudApiProvider.OPENAI.defaultModel,
     val cloudBaseUrl: String = CloudApiProvider.OPENAI.defaultBaseUrl,
-)
+) {
+    /** Derived presentation state; never persisted separately from the source mood. */
+    val avatarState: LumiAvatarSemanticState
+        get() = LumiAvatarExpressionMapper.fromMood(mood)
+}
 
 internal const val MAX_GENERATION_TOKENS = 512
 private const val MEMORY_MILESTONE_PREFIX = "memory-"
