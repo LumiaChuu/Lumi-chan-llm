@@ -14,7 +14,7 @@ import org.junit.Test
 class LumiAvatarPackageImporterTest {
     @Test
     fun importsOneManifestIntoCommittedPackageDirectory() {
-        val root = Files.createTempDirectory(prefix = "lumi-avatar-import-").toFile()
+        val root = Files.createTempDirectory("lumi-avatar-import-").toFile()
         try {
             val result = importZip(
                 root,
@@ -36,7 +36,7 @@ class LumiAvatarPackageImporterTest {
 
     @Test
     fun rejectsTraversalWithoutWritingOutsideStagingRoot() {
-        val root = Files.createTempDirectory(prefix = "lumi-avatar-traversal-").toFile()
+        val root = Files.createTempDirectory("lumi-avatar-traversal-").toFile()
         try {
             val result = importZip(
                 root,
@@ -54,7 +54,7 @@ class LumiAvatarPackageImporterTest {
 
     @Test
     fun rejectsAbsoluteAndWindowsArchivePaths() {
-        val root = Files.createTempDirectory(prefix = "lumi-avatar-absolute-").toFile()
+        val root = Files.createTempDirectory("lumi-avatar-absolute-").toFile()
         try {
             val absolute = importZip(root, "/tmp/evil.txt" to byteArrayOf(1))
             assertFailure(absolute, LumiAvatarImportFailure.INVALID_ARCHIVE_PATH)
@@ -68,7 +68,7 @@ class LumiAvatarPackageImporterTest {
 
     @Test
     fun enforcesEntryCountAndStreamingByteLimits() {
-        val root = Files.createTempDirectory(prefix = "lumi-avatar-limits-").toFile()
+        val root = Files.createTempDirectory("lumi-avatar-limits-").toFile()
         try {
             val tooMany = importZip(
                 root,
@@ -113,7 +113,7 @@ class LumiAvatarPackageImporterTest {
 
     @Test
     fun rejectsMissingOrAmbiguousManifest() {
-        val root = Files.createTempDirectory(prefix = "lumi-avatar-manifest-").toFile()
+        val root = Files.createTempDirectory("lumi-avatar-manifest-").toFile()
         try {
             val missing = importZip(root, "texture.png" to byteArrayOf(1))
             assertFailure(missing, LumiAvatarImportFailure.INVALID_MANIFEST_COUNT)
@@ -131,7 +131,7 @@ class LumiAvatarPackageImporterTest {
 
     @Test
     fun rejectsUnsafeOrReusedPackageIds() {
-        val root = Files.createTempDirectory(prefix = "lumi-avatar-package-id-").toFile()
+        val root = Files.createTempDirectory("lumi-avatar-package-id-").toFile()
         try {
             val invalid = importZip(root, "model.model3.json" to byteArrayOf(1), packageId = "../bad")
             assertFailure(invalid, LumiAvatarImportFailure.INVALID_PACKAGE_ID)
