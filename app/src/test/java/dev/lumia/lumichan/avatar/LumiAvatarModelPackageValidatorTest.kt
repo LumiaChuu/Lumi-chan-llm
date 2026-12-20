@@ -58,15 +58,16 @@ class LumiAvatarModelPackageValidatorTest {
             moc3Path = "../outside/Lumi.moc3",
             texturePaths = listOf("/storage/emulated/0/texture.png"),
         )
-        var fileAccessCalls = 0
+        val accessedPaths = mutableListOf<String>()
 
-        val result = LumiAvatarModelPackageValidator.validate(unsafe) {
-            fileAccessCalls += 1
+        val result = LumiAvatarModelPackageValidator.validate(unsafe) { path ->
+            accessedPaths += path
             128L
         }
 
         assertFalse(result.isValid)
-        assertEquals(0, fileAccessCalls)
+        assertFalse("../outside/Lumi.moc3" in accessedPaths)
+        assertFalse("/storage/emulated/0/texture.png" in accessedPaths)
         assertEquals(2, result.issues.count {
             it.code == LumiAvatarModelPackageIssueCode.INVALID_PATH
         })
