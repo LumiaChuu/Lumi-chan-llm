@@ -53,6 +53,7 @@ Scheduling rules:
 - The pending plan and delivery history are persisted in app-private SharedPreferences (`lumi_initiative`).
 - The existing exported boot receiver covers boot/update and clock changes: `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` re-arm the persisted pending plan (or notify a recent missed one within 6 hours), while `TIME_SET` and `TIMEZONE_CHANGED` recompute the next plan from persisted context in the new local time/timezone so greeting slots, quiet hours, and frequency spacing stay accurate.
 - Disabling initiative or losing notification permission cancels the pending alarm and clears the pending plan; re-enabling / granting permission triggers recomputation from persisted context. A delivery is only marked as delivered if posting actually succeeds; otherwise the next plan is recomputed.
+- If stored personality preferences, behavior state, initiative snapshot, pending plan, or delivered markers cannot be read, the scheduler/receiver logs a diagnostic event and skips writes/delivery instead of falling back to defaults that could overwrite data or bypass disabled/quiet-hour settings. A later refresh succeeds automatically once the store is readable again.
 
 Notifications use a dedicated high-importance channel **Inisiatif Lumi** (`lumi_initiative`), separate from the reminder channel. The receiver never posts without `POST_NOTIFICATIONS` and app notification enablement.
 

@@ -13,10 +13,11 @@ Android-first local AI companion with an optional, explicitly configured cloud A
 - **Dynamic personality & initiative system (0.7.0):** deterministic behavior engine (`LumiBehaviorEngine.kt`) selects Focus / Curious / Affection / Genki from conversation signals, mood/memory context, and user preference weights, while six simulated emotional parameters (energy, affection, curiosity, playfulness, focus, initiative in 0.0–1.0) transition smoothly and persist across restarts; a private `<lumi_behavior>` prompt block guides both local GGUF and Cloud API models without replacing Lumi's identity. Configurable in the **Kepribadian** dialog (Genki 85%, Affection 85%, Curious 75%, Playful 70%, Focus 95%, Initiative 70%, frequency Jarang/Seimbang/Sering, quiet hours 22:00–07:00, enable/disable). See `docs/LUMI_PERSONALITY_AND_INITIATIVE.md`
 - **Proactive initiatives (Android-native, no background service):** `AlarmManager` + `BroadcastReceiver` schedule at most one pending initiative for scheduled greeting, contextual greeting, reminder follow-up, project progress, conversation continuation, and milestone celebration with a dedicated **Inisiatif Lumi** notification channel, persisted plan/delivery state, duplicate prevention per kind per day, frequency/intensity spacing, quiet hours, notification permission checks, and boot/time/timezone/app-update re-arming
 - **Emotions that feel human:** persistent affective state (`LumiEmotion.kt`, 11 feelings) reacts to Ororaiss's messages, fades naturally over time, appears as a visible mood badge/avatar tint, and is injected into each prompt as private `<lumi_affect>` guidance without exposing labels or scores
-- **Reminders & Android utilities:** natural Indonesian/English chat commands create persisted one-shot reminders (`AlarmManager`, notification channel, boot/time-change rescheduling, Android 13+ notification permission request, exact-alarm permission helper) and execute safe utilities (open installed apps/URLs/settings, web search, set alarm/timer via system Clock, open SMS draft, open dialer). Management UI is available in the **Pengingat** chip. Fired reminders also feed context for one-shot initiative follow-up notifications
+- **Reminders & Android utilities:** natural Indonesian/English chat commands create persisted one-shot reminders (`AlarmManager`, notification channel, boot/time-change rescheduling, Android 13+ notification permission request, exact-alarm permission helper) and execute safe utilities (open installed apps/validated http/https URLs/settings, web search, set alarm/timer via system Clock, open SMS draft, open dialer). A reminder is removed only after its notification posts; failed/revoked delivery keeps it persisted for retry on startup/boot/time-change. Management UI is available in the **Pengingat** chip. Fired reminders also feed context for one-shot initiative follow-up notifications
 - **Chat without a loaded model:** reminder and utility commands still work even before a GGUF is imported or when Cloud API is not configured
 - **Encrypted memory & relationship profile:** explicit `Ingat:` / `Lupakan:` / `Hapus semua ingatan` commands, four memory categories (Personal, Episodic, Relationship, Contextual) with legacy migration, normalized dedupe/update, bounded category-aware retrieval, review/delete UI; aggregate relationship profile (closeness, meaningful interactions, milestones) persisted in encrypted `lumi_relationship.enc` and injected via `<relationship_context>` (see `docs/LUMI_COMPANION_MEMORY.md` and `docs/LUMI_HYBRID_RELATIONSHIP.md`)
-- **Encrypted chat history:** active transcript persisted across launches and bounded recent context rehydrated into the first prompt after a model load (see `docs/LUMI_CHAT_HISTORY.md`)
+- **Encrypted chat history:** active transcript persisted across launches and bounded recent context rehydrated into the first prompt after a model load; corrupt history enters recovery mode and failed clears keep the old transcript (see `docs/LUMI_CHAT_HISTORY.md`)
+- **Fail-closed storage & stability hardening:** unreadable personal-data stores are never silently treated as empty — startup warns, preserves original files, blocks conflicting mutations, removes empty assistant placeholders on cancel/failure, serializes commands against busy state, verifies reminder delivery before deletion, and validates utility URLs (`docs/LUMI_STABILITY_HARDENING.md`)
 - Streamed reasoning-filter guards so explicit reasoning markers are not shown in chat
 - Privacy-conscious diagnostics log (device/memory/error metadata only, never chat text, memories, prompts, or API keys) with export through the document picker
 - llama.cpp Android binding pinned via the project fork (`LumiaChuu/llama.cpp`) with a mobile memory patch (no extra CPU weight-copy buffers, 4096 context, Q8_0 KV cache, 256-token batches)
@@ -106,7 +107,7 @@ The fork's Android binding adds mobile memory/runtime optimizations plus `cancel
 - **Android utilities:** `pasang timer 5 menit untuk masak`, `pasang alarm jam 6 pagi`, `buka WhatsApp`, `buka google.com`, `cari di google anime terbaik`, `kirim sms ke 0812... isi halo`, `telepon 0812...`, `buka wifi`.
 - **Cloud/local switch:** **API** dialog; shows saved provider/key status and active mode, surfaces save/verification errors, and keeps the dialog open until the save succeeds. "Hapus API" removes the encrypted credentials and returns to local mode.
 - **Diagnostics:** **Pengaturan → Ekspor log diagnostik**.
-- **New chat:** `+` action clears the active transcript (and reloads the local model if loaded).
+- **New chat:** `+` action clears the active transcript (and reloads the local model if loaded) only after the persisted history clear succeeds; on failure the old transcript stays visible and on disk.
 
 ## Docs
 
@@ -116,6 +117,7 @@ The fork's Android binding adds mobile memory/runtime optimizations plus `cancel
 - `docs/LUMI_HYBRID_RELATIONSHIP.md`
 - `docs/LUMI_PERSONALITY_AND_INITIATIVE.md`
 - `docs/LUMI_EMOTIONS_AND_UTILITIES.md`
+- `docs/LUMI_STABILITY_HARDENING.md`
 
 ## License
 
