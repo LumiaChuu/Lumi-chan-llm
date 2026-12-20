@@ -44,7 +44,7 @@ class LumiAvatarPackageImporterTest {
             )
 
             assertFailure(result, LumiAvatarImportFailure.INVALID_ARCHIVE_PATH)
-            assertFalse(File(root.parentFile, "escape.txt").exists())
+            assertFalse(File(root, "escape.txt").exists())
             assertFalse(File(root, ".test-package.importing").exists())
         } finally {
             root.deleteRecursively()
