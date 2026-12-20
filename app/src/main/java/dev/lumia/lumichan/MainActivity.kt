@@ -48,7 +48,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -559,7 +559,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         ),
                     ) {
                         Icon(
-                            if (state.isGenerating) Icons.Default.Stop else Icons.Default.Send,
+                            if (state.isGenerating) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send,
                             contentDescription = if (state.isGenerating) "Stop generation" else "Send",
                         )
                     }
