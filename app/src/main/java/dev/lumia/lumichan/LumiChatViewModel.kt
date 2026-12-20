@@ -63,9 +63,6 @@ data class ChatUiState(
     val models: List<ModelEntry> = emptyList(),
     val memories: List<LumiMemory> = emptyList(),
     val mood: LumiMoodState = LumiMoodState(),
-    /** Derived presentation state; never persisted separately from the source mood. */
-    val avatarState: LumiAvatarSemanticState
-        get() = LumiAvatarExpressionMapper.fromMood(mood),
     val personality: LumiPersonalityPreferences = LumiPersonalityPreferences(),
     val behaviorState: LumiEmotionalState = LumiEmotionalState(),
     val reminders: List<LumiReminder> = emptyList(),
@@ -77,7 +74,11 @@ data class ChatUiState(
     val cloudProvider: CloudApiProvider = CloudApiProvider.OPENAI,
     val cloudModel: String = CloudApiProvider.OPENAI.defaultModel,
     val cloudBaseUrl: String = CloudApiProvider.OPENAI.defaultBaseUrl,
-)
+) {
+    /** Derived presentation state; never persisted separately from the source mood. */
+    val avatarState: LumiAvatarSemanticState
+        get() = LumiAvatarExpressionMapper.fromMood(mood)
+}
 
 internal const val MAX_GENERATION_TOKENS = 512
 private const val MEMORY_MILESTONE_PREFIX = "memory-"
