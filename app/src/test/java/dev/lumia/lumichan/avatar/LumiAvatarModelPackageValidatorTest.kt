@@ -2,6 +2,7 @@ package dev.lumia.lumichan.avatar
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,7 +54,7 @@ class LumiAvatarModelPackageValidatorTest {
     }
 
     @Test
-    fun rejectsTraversalAndAbsolutePathsBeforeFileAccess() {
+    fun rejectsTraversalAndAbsolutePathsBeforeFileAccessWithoutEchoingThem() {
         val unsafe = descriptor.copy(
             moc3Path = "../outside/Lumi.moc3",
             texturePaths = listOf("/storage/emulated/0/texture.png"),
@@ -68,9 +69,11 @@ class LumiAvatarModelPackageValidatorTest {
         assertFalse(result.isValid)
         assertFalse("../outside/Lumi.moc3" in accessedPaths)
         assertFalse("/storage/emulated/0/texture.png" in accessedPaths)
-        assertEquals(2, result.issues.count {
+        val invalidPathIssues = result.issues.filter {
             it.code == LumiAvatarModelPackageIssueCode.INVALID_PATH
-        })
+        }
+        assertEquals(2, invalidPathIssues.size)
+        invalidPathIssues.forEach { assertNull(it.relativePath) }
     }
 
     @Test
@@ -86,6 +89,7 @@ class LumiAvatarModelPackageValidatorTest {
             LumiAvatarModelPackageIssueCode.INVALID_PATH,
             result.issues.single().code,
         )
+        assertNull(result.issues.single().relativePath)
     }
 
     @Test
