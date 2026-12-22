@@ -61,7 +61,12 @@ internal object CloudSseParser {
         return if (content.isNotEmpty()) CloudSseEvent.Content(content) else CloudSseEvent.Ignore
     }
 
-    private class MiniJsonParser(private val input: String) {
+    /**
+     * Strict, depth-limited JSON parser shared with the avatar manifest resolver
+     * (visibility only; behavior unchanged). Throws [IllegalArgumentException] on
+     * any malformed input.
+     */
+    internal class MiniJsonParser(private val input: String) {
         private var index = 0
 
         fun parse(): Any? {
