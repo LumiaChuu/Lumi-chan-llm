@@ -205,7 +205,7 @@ class LumiAvatarImportController(
                     currentCoroutineContext().ensureActiveOrThrow()
                     when (verification) {
                         is LumiAvatarPackageVerification.Valid -> {
-                            publish(
+                            val published = publish(
                                 myGeneration,
                                 LumiAvatarImportUiState(
                                     phase = LumiAvatarImportPhase.SUCCESS,
@@ -215,7 +215,11 @@ class LumiAvatarImportController(
                                     ),
                                 ),
                             )
-                            committedId = null // keep it
+                            // cancel() may land between the activity check above and this publish. The
+                            // user already sees IDLE, so nobody will ever reference this package:
+                            // discard it instead of leaving an orphan on disk.
+                            if (!published) discard(result.packageId)
+                            committedId = null
                         }
 
                         is LumiAvatarPackageVerification.Invalid -> {
