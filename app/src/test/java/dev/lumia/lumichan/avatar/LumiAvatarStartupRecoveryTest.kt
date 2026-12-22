@@ -126,8 +126,17 @@ class LumiAvatarStartupRecoveryTest {
         assertFalse("cleanup is still running", job.isCompleted)
         release.countDown()
         runBlocking { withTimeout(10_000) { job.join() } }
-        assertEquals("cleanup must run on the I/O dispatcher, not the caller", "avatar-io-test", purgeThread.get())
-        assertNotEquals(Thread.currentThread().name, purgeThread.get())
+        // With assertions enabled (as under Gradle) kotlinx.coroutines appends " @coroutine#N" to the
+        // thread name, so compare the prefix, never the whole name.
+        assertTrue(
+            "cleanup must run on the I/O dispatcher's thread, but ran on '${purgeThread.get()}'",
+            purgeThread.get().startsWith("avatar-io-test"),
+        )
+        assertNotEquals(
+            "cleanup must not run on the caller's thread",
+            Thread.currentThread().name,
+            purgeThread.get().substringBefore(" @coroutine"),
+        )
     }
 
     @Test
