@@ -10,7 +10,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-build-${{ github.ref }}
+  # Pull requests share a group per ref and supersede each other. Every push or
+  # manual run gets a group per commit, so main runs never cancel or replace one
+  # another (GitHub otherwise drops older *pending* runs even without cancel).
+  group: android-build-${{ github.event_name == 'pull_request' && github.ref || format('sha-{0}', github.sha) }}
   # Only superseded pull request runs are cancelled. A push to main must run to
   # completion so every main commit gets an explicit delivery status instead of
   # being silently cancelled by a newer push.
@@ -186,11 +189,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Confirm delivery is not required for pull requests
-        if: needs.build-debug.outputs.artifact_delivery_required != 'true'
+        if: github.event_name == 'pull_request'
         run: echo "No APK artifact delivery was requested for this event."
 
-      - name: Fail when APK artifact delivery failed
-        if: needs.build-debug.outputs.artifact_delivery_required == 'true' && needs.build-debug.outputs.artifact_delivery_status != 'success'
+      # Keyed on the event, not on the build job outputs: if the build job died
+      # before publishing outputs they are empty, and that must not read as
+      # "delivery not required".
+      - name: Fail when APK artifact delivery failed or is unknown
+        if: github.event_name != 'pull_request' && needs.build-debug.outputs.artifact_delivery_status != 'success'
         run: |
           echo "::error title=Debug APK artifact delivery failed::The build/test job is green, but no downloadable APK artifact was uploaded. Fix artifact storage or quota before treating this run as deliverable."
           exit 1

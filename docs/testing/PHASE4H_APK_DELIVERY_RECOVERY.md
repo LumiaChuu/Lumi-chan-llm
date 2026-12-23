@@ -1,6 +1,7 @@
 # Phase 4H.8 — APK Delivery Recovery
 
 Status: **DELIVERY BLOCKED** (needs owner decision). Build, tests and checksum are fine.
+Phase 4H.9 audit results are in section 7.
 This document records only what was actually checked on 2026-12-23.
 
 ## 1. Evidence
@@ -59,8 +60,11 @@ Only `.github/workflows/android-build.yml`:
 
 1. Verify job now **downloads the artifact back** and checks size, SHA-256 and the `.sha256` file against
    the build job's values. "Uploaded" is no longer reported as "delivered".
-2. `cancel-in-progress` applies only to pull requests. A newer push to main can no longer cancel
-   an earlier main run before it reports its delivery status.
+2. Concurrency: pull requests still supersede each other per ref. Push and manual runs use a group per
+   commit SHA and `cancel-in-progress` is off for them, so a newer push to main neither cancels a running
+   main run nor replaces a pending one (GitHub drops older *pending* runs in a shared group even without
+   cancel; this was found in the 4H.9 audit, see section 7). Two manual runs on the same SHA are queued and the
+   second fails on the duplicate artifact name, which is reported, not hidden.
 3. Unchanged: permissions stay `contents: read`; no release, no external upload; PRs skip upload and report
    SKIPPED; artifact name contains the commit SHA; upload failure stays visible; retention stays 7 days;
    all tests and checks stay.
@@ -88,3 +92,126 @@ sha256sum app-debug.apk   # compare with the SHA-256 in the run summary
 
 Installation on the POCO F5 follows `PHASE4H_ANDROID_DEVICE_TEST_PLAN.md`. Do not start Phase 5 (Live2D)
 before that device test has been run.
+
+## 7. Phase 4H.9 audit (PR #27)
+
+### 7.1 PR and CI (actual results)
+
+- PR #27: open, draft, base `main` (`62bcbb13`, unchanged), 0 reviews, mergeable (state `unstable` while CI ran).
+- CI run `51339792466` on head `61b1b9d` (event `pull_request`): **success**. Unit tests, debug APK build, native library
+  check and checksum generation ran and passed.
+- Upload debug APK: **SKIPPED** (expected for pull requests). Download and SHA-256 verification steps: **SKIPPED**.
+  **The artifact verification has therefore NOT been run.** A green PR run does not prove it works.
+  It can only run on a push to main or a manual run, and both need free artifact storage first.
+
+### 7.2 Workflow security audit
+
+| Item | Finding |
+|---|---|
+| Permissions | Top level `contents: read`, no job overrides. Download of an artifact from the same run needs nothing more. Not widened. |
+| `GITHUB_TOKEN` | Not referenced explicitly. No secrets used. |
+| Fork PRs | Fork runs get a read-only token and no secrets, and PR runs never upload. The repository is private. |
+| Artifact name and path | Name is `lumi-chan-debug-apk-<GITHUB_SHA>` (no user-controlled input); download path is the fixed `delivered-apk`. |
+| Empty or invalid checksum | Empty expected size or SHA never equals the real values, so the verify step fails (fail-closed). |
+| Job dependency | Verify job needs build job and runs with `always()`. Download/verify run only when upload succeeded. |
+| Verify when upload is skipped | PR: only the "not required" step runs. Push or dispatch: the job fails unless delivery status is `success`. |
+| **Bug found (low)** | The verify job decided "not required" from build job outputs. If the build job died before publishing outputs on a push to main, they were empty and the verify job printed "not required" and passed. The workflow was still red because the build job failed. Fixed: the decision is now keyed on `github.event_name`, and an unknown status fails. |
+| **Bug found (medium, in this PR)** | Group `android-build-<ref>` with `cancel-in-progress: false` still replaces older pending runs. Fixed with a per-SHA group for non-PR events (section 4). |
+
+Fixes are in the second commit on the same branch (no force-push). They were checked with `actionlint`, YAML parse and
+`git diff --check` only; they have not run on a push or dispatch.
+
+### 7.3 Artifact inventory (read-only)
+
+Source: GitHub REST `actions/artifacts`, listed 2026-12-23. 65 artifacts, none expired, all named `lumi-chan-debug-apk`.
+Total 5,003,595,354 bytes (4,771.8 MiB), average 73.4 MiB, range 51,107,832 to 80,293,938 bytes.
+Created 2026-12-16 (20), 12-17 (8), 12-18 (8), 12-19 (9), 12-20 (19), 12-21 (1). The API gives the workflow run id and
+head SHA, which are listed; they were not otherwise verified. The API does not give per-artifact download counts or who
+downloaded them. The plan's storage limit is unknown to me (billing endpoints are blocked).
+
+### 7.4 Cleanup recommendation (NOT executed)
+
+Recommended by you: keep the 3 newest, delete the other 62.
+- Keep: the 3 newest (rows 1-3 below), 224.3 MiB.
+- Delete candidates: 62 artifacts, 4,547.5 MiB (about 95% of the total).
+- Caveats: none of the 3 newest is the current `main` (`62bcbb13`): they are builds of `06c9750` (PR #24 branch),
+  `4413f4f` (older main) and `95699f0` (avatar validation branch). They are fixed older debug builds. If you need an APK of
+  current `main`, it has to be rebuilt after space is freed. Whether the remaining 224.3 MiB plus new 7-day APKs (about 124 MB
+  each) fit depends on the plan limit, which I could not read.
+- Nothing has been deleted. Deleting is permanent. Tell me which IDs, or approve "delete rows 4-65", and I will delete only those.
+
+| # | Artifact ID | MiB | Created (UTC) | Expires (UTC) | Branch | Head SHA | Run ID | Proposal |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 17430835165 | 74.8 | 2026-12-21T10:47 | 2027-03-21 | feat/avatar-package-import | 06c97507 | 50780328267 | KEEP |
+| 2 | 17389677315 | 74.8 | 2026-12-20T21:48 | 2027-03-20 | main | 4413f4f2 | 50682693976 | KEEP |
+| 3 | 17386447594 | 74.8 | 2026-12-20T20:41 | 2027-03-20 | feat/avatar-model-package-validation | 95699f02 | 50675708938 | KEEP |
+| 4 | 17383141409 | 74.8 | 2026-12-20T19:14 | 2027-03-20 | feat/avatar-model-package-validation | f801e400 | 50665758123 | delete? |
+| 5 | 17380283949 | 74.8 | 2026-12-20T18:28 | 2027-03-20 | main | 3787ad9a | 50660964025 | delete? |
+| 6 | 17378532178 | 74.8 | 2026-12-20T17:28 | 2027-03-20 | feat/avatar-runtime-policy | 2556004f | 50654403721 | delete? |
+| 7 | 17378520066 | 74.8 | 2026-12-20T17:20 | 2027-03-20 | main | 6bc70e6c | 50654024424 | delete? |
+| 8 | 17377017794 | 74.8 | 2026-12-20T16:59 | 2027-03-20 | feat/avatar-viewmodel-bridge | bf4d2a0a | 50651090752 | delete? |
+| 9 | 17376334214 | 74.8 | 2026-12-20T16:47 | 2027-03-20 | main | 2a9daf3b | 50650544800 | delete? |
+| 10 | 17374841747 | 74.8 | 2026-12-20T16:03 | 2027-03-20 | feat/avatar-semantic-bridge | 8483aa72 | 50645806468 | delete? |
+| 11 | 17370740261 | 74.8 | 2026-12-20T14:21 | 2027-03-20 | main | 5402891e | 50634867755 | delete? |
+| 12 | 17368493772 | 74.8 | 2026-12-20T13:55 | 2027-03-20 | main | 1be32728 | 50631597480 | delete? |
+| 13 | 17367935104 | 74.8 | 2026-12-20T13:11 | 2027-03-20 | audit/stability-hardening-phase1 | fb477ba6 | 50627603019 | delete? |
+| 14 | 17366462967 | 74.8 | 2026-12-20T12:51 | 2027-03-20 | audit/stability-hardening-phase1 | fb477ba6 | 50626077866 | delete? |
+| 15 | 17364966279 | 74.7 | 2026-12-20T12:09 | 2027-03-20 | main | 460d7975 | 50621507018 | delete? |
+| 16 | 17355028795 | 74.7 | 2026-12-20T08:07 | 2027-03-20 | audit/stability-cleanup-2026-12-20 | 3e96e644 | 50598316607 | delete? |
+| 17 | 17353518683 | 74.7 | 2026-12-20T07:25 | 2027-03-20 | main | e4be1e2b | 50593945279 | delete? |
+| 18 | 17339424228 | 74.7 | 2026-12-20T01:02 | 2027-03-20 | perf/parallel-startup-initialization | d6e8adfe | 50561257765 | delete? |
+| 19 | 17337484738 | 74.7 | 2026-12-20T00:17 | 2027-03-20 | main | 631dcf99 | 50556797558 | delete? |
+| 20 | 17338380692 | 74.7 | 2026-12-20T00:17 | 2027-03-20 | perf/request-latency-profiling | c6fc873a | 50556886711 | delete? |
+| 21 | 17337650939 | 74.7 | 2026-12-19T23:55 | 2027-03-19 | fix/history-restore-failsafe | d9aa4bc9 | 50554817654 | delete? |
+| 22 | 17335928516 | 74.7 | 2026-12-19T23:37 | 2027-03-19 | main | f6676623 | 50552279131 | delete? |
+| 23 | 17335535502 | 74.7 | 2026-12-19T23:03 | 2027-03-19 | perf/request-latency-profiling | 677ee98f | 50549448286 | delete? |
+| 24 | 17334200234 | 74.7 | 2026-12-19T22:25 | 2027-03-19 | fix/history-restore-failsafe | bc074eea | 50544975531 | delete? |
+| 25 | 17321372259 | 74.7 | 2026-12-19T17:27 | 2027-03-19 | arena/a676a4c1-lumi-chan-llm | 791832ad | 50515849172 | delete? |
+| 26 | 17317404233 | 74.7 | 2026-12-19T16:09 | 2027-03-19 | fix/v0.8.1-ci-inference-audit | 6a17334c | 50507056027 | delete? |
+| 27 | 17302414778 | 74.7 | 2026-12-19T09:29 | 2027-03-19 | main | 0e643837 | 50468741386 | delete? |
+| 28 | 17298608904 | 74.6 | 2026-12-19T07:37 | 2027-03-19 | main | 0470f1fb | 50458751114 | delete? |
+| 29 | 17296051879 | 74.5 | 2026-12-19T06:24 | 2027-03-19 | main | 8de323d8 | 50451731571 | delete? |
+| 30 | 17259321091 | 73.9 | 2026-12-18T19:09 | 2027-03-18 | main | 129af393 | 50364814948 | delete? |
+| 31 | 17249472655 | 73.9 | 2026-12-18T17:24 | 2027-03-18 | main | cd1800f4 | 50344485590 | delete? |
+| 32 | 17245939297 | 73.9 | 2026-12-18T16:50 | 2027-03-18 | main | 89167ade | 50337858795 | delete? |
+| 33 | 17247315297 | 73.9 | 2026-12-18T16:44 | 2027-03-18 | feat/lumi-hybrid-relationship-core | c741987d | 50336736355 | delete? |
+| 34 | 17245330568 | 73.9 | 2026-12-18T16:19 | 2027-03-18 | feat/lumi-cloud-api-providers | a4e504cb | 50333107166 | delete? |
+| 35 | 17224996745 | 73.9 | 2026-12-18T12:13 | 2027-03-18 | feat/lumi-cloud-api-providers | 97925185 | 50289913309 | delete? |
+| 36 | 17223804942 | 73.9 | 2026-12-18T12:01 | 2027-03-18 | feat/lumi-hybrid-relationship-core | 9bdd992d | 50287599568 | delete? |
+| 37 | 17208090299 | 73.9 | 2026-12-18T08:05 | 2027-03-18 | feat/lumi-companion-memory-v1 | 3e7c2efa | 50250302163 | delete? |
+| 38 | 17175483263 | 73.9 | 2026-12-17T23:36 | 2027-03-17 | feat/lumi-companion-memory-v1 | d3596616 | 50181645563 | delete? |
+| 39 | 17172054769 | 73.9 | 2026-12-17T22:58 | 2027-03-17 | feat/lumi-companion-memory-v1 | 42fac555 | 50173794245 | delete? |
+| 40 | 17168204354 | 73.9 | 2026-12-17T22:05 | 2027-03-17 | feat/lumi-companion-memory-v1 | ed18d5d9 | 50166128787 | delete? |
+| 41 | 17163095878 | 73.8 | 2026-12-17T20:46 | 2027-03-17 | main | 290edbee | 50151495056 | delete? |
+| 42 | 17161259528 | 73.8 | 2026-12-17T20:33 | 2027-03-17 | feat/diagnostics-export | 915654b8 | 50149704008 | delete? |
+| 43 | 17159488645 | 73.8 | 2026-12-17T20:18 | 2027-03-17 | main | b7720a1e | 50146629935 | delete? |
+| 44 | 17157058195 | 73.8 | 2026-12-17T19:46 | 2027-03-17 | feat/overhaul-chat-state | 2926dff4 | 50139343335 | delete? |
+| 45 | 17087364694 | 76.6 | 2026-12-17T06:33 | 2027-03-17 | fix/qwen35-thinking-and-stream-state | 06aa49f3 | 49991503922 | delete? |
+| 46 | 17041349771 | 76.6 | 2026-12-16T19:51 | 2027-03-16 | fix/qwen35-thinking-and-stream-state | 703755a9 | 49887593086 | delete? |
+| 47 | 17038295399 | 76.6 | 2026-12-16T18:59 | 2027-03-16 | fix/qwen35-thinking-and-stream-state | a3054f4f | 49876710613 | delete? |
+| 48 | 17034051130 | 76.6 | 2026-12-16T18:22 | 2027-03-16 | fix/qwen35-thinking-and-stream-state | 73a9a520 | 49868905267 | delete? |
+| 49 | 17030996033 | 76.5 | 2026-12-16T17:53 | 2027-03-16 | fix/qwen35-thinking-and-stream-state | 7a96c195 | 49862863263 | delete? |
+| 50 | 17028272016 | 76.5 | 2026-12-16T17:31 | 2027-03-16 | fix/qwen35-thinking-and-stream-state | 24512ff5 | 49858212663 | delete? |
+| 51 | 17003697261 | 76.5 | 2026-12-16T13:10 | 2027-03-16 | fix/qwen35-thinking-and-stream-state | 66466f6c | 49802693879 | delete? |
+| 52 | 16999057222 | 76.5 | 2026-12-16T12:43 | 2027-03-16 | fix/qwen35-thinking-and-stream-state | f11e5613 | 49797639321 | delete? |
+| 53 | 16996912335 | 73.8 | 2026-12-16T12:18 | 2027-03-16 | fix/qwen35-thinking-and-stream-state | afcf2820 | 49793133580 | delete? |
+| 54 | 16995804744 | 73.8 | 2026-12-16T12:00 | 2027-03-16 | fix/qwen35-thinking-and-stream-state | 5a633160 | 49789412409 | delete? |
+| 55 | 16991204585 | 73.8 | 2026-12-16T11:23 | 2027-03-16 | fix/qwen35-thinking-and-stream-state | fbb9c362 | 49783613933 | delete? |
+| 56 | 16986610444 | 48.7 | 2026-12-16T10:10 | 2027-03-16 | experiment/static-cpu-backend | 8bdaf1bf | 49770495727 | delete? |
+| 57 | 16975443033 | 68.2 | 2026-12-16T08:05 | 2027-03-16 | fix/native-log-jni-crash | c863625c | 49748106128 | delete? |
+| 58 | 16974199352 | 68.2 | 2026-12-16T07:43 | 2027-03-16 | feat/local-debug-diagnostics | d530a742 | 49744991167 | delete? |
+| 59 | 16973307202 | 68.2 | 2026-12-16T07:21 | 2027-03-16 | feat/local-debug-diagnostics | 0d532ab8 | 49741673781 | delete? |
+| 60 | 16971072900 | 68.2 | 2026-12-16T06:53 | 2027-03-16 | feat/local-debug-diagnostics | 475c8d71 | 49737522621 | delete? |
+| 61 | 16968755208 | 68.2 | 2026-12-16T05:59 | 2027-03-16 | main | 2be2d949 | 49729671185 | delete? |
+| 62 | 16968126215 | 68.2 | 2026-12-16T05:57 | 2027-03-16 | fix/runtime-model-unload | 2d02ec67 | 49729450507 | delete? |
+| 63 | 16956746626 | 68.2 | 2026-12-16T02:41 | 2027-03-16 | main | c8c3b0eb | 49701535687 | delete? |
+| 64 | 16956650885 | 68.2 | 2026-12-16T02:39 | 2027-03-16 | main | 50a15e2f | 49701433272 | delete? |
+| 65 | 16955502133 | 68.2 | 2026-12-16T02:32 | 2027-03-16 | main | 2ad56636 | 49700930922 | delete? |
+
+### 7.5 Still needs your approval
+
+1. Which artifacts to delete (or the retention/billing change you prefer).
+2. Whether to merge PR #27 (not merged; still draft).
+3. Any GitHub Release (none created).
+
+Device installation: NOT RUN.
