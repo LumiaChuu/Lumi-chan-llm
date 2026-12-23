@@ -92,3 +92,37 @@ textures decode, motions/expressions/hit areas, or SDK compatibility.
   or instrumented test here.
 - The dialog copy is Indonesian, matching the rest of the app; no localization layer exists.
 - The Cubism SDK/Core is not included and requires its own licensing decision.
+
+## Phase 4F.1 verification — CI recovery (23 December 2026)
+
+- **CI root cause (read from the failed run log):** `build-debug` run `51037401754` on head
+  `2205ee74` passed `:app:testDebugUnitTest`, `:app:assembleDebug`, the native llama.cpp
+  build, and the `extractNativeLibs=true` APK check. Only step 11 (`Upload debug APK`,
+  `actions/upload-artifact@v5`) failed with `Failed to CreateArtifact: Artifact storage
+  quota has been hit`. The repository is private; GitHub reported 65 non-expired artifacts
+  totaling 5,003,595,354 bytes. Earlier run `51032369353` failed at the same upload step;
+  the earlier unit-test failure in `0d4fbe07` was already fixed before the current head.
+- **Recovery:** the workflow keeps the upload step but marks it best-effort
+  (`continue-on-error: true`). Test, build, native compilation, and manifest verification
+  remain gating; the upload failure stays visible in the step log and annotation. No test,
+  assertion, artifact, branch, or PR state was deleted or weakened. The pre-upload manifest
+  check still fails if the APK is missing or malformed.
+- **Cancellation race fixed:** `LumiAvatarImportController` now records a committed package
+  id before the post-importer cancellation check, so cancelling between the importer's
+  atomic commit and its return still deletes the package. Regression test:
+  `LumiAvatarImportControllerTest.cancelAfterImporterCommitsButBeforeItReturnsStillDeletesPackage`.
+- **Local JVM validation (Termux aarch64, JDK 17, Gradle 8.14.3, native `aapt2` override):**
+  `:app:testDebugUnitTest` — 30 suites, 273 tests, 0 failures, 0 errors, 0 skipped.
+  Coverage included chat/context/history, local cloud-LLM config and SSE parsing, API-key
+  and URL policy, memory/persistence, relationship/emotion/initiative, personality and
+  response filtering, GGUF/model memory guards, avatar runtime/expression policy, and all
+  Phase 4D/4E/4F package validation, importer, verifier, controller, and recovery suites.
+  APK/native assembly is verified by CI because the local Termux host cannot execute the
+  Android NDK's `linux-x86_64` toolchain.
+- **Live2D boundary:** Phase 3 remains **NO-GO**; this phase adds no Cubism SDK/Core, model
+  assets, renderer, or runtime state change. `modelAvailable`/`READY` remain unreachable
+  from the import flow, and the existing blocker classifications are unchanged.
+- **Residual operational note:** existing artifacts were not deleted. Until the owner
+  upgrades storage or approves cleanup/retention changes, APK publishing remains
+  best-effort and the step log reports quota exhaustion; the build result itself is
+  unaffected.
