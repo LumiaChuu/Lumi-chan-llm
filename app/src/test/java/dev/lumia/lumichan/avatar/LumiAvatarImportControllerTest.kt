@@ -441,6 +441,31 @@ class LumiAvatarImportControllerTest {
     }
 
     @Test
+    fun cancelAfterImporterCommitsButBeforeItReturnsStillDeletesPackage() {
+        val importerCommitted = AtomicBoolean(false)
+        val importerFinished = CountDownLatch(1)
+        lateinit var subject: LumiAvatarImportController
+        subject = controller(
+            newPackageId = { "cancel-after-commit" },
+            importer = { stream, dir, id, importLimits ->
+                val result = LumiAvatarPackageImporter.importZip(stream, dir, id, importLimits)
+                importerCommitted.set(result is LumiAvatarImportResult.Success)
+                // Cancel while the blocking importer owns the result, before runImport resumes.
+                subject.cancel()
+                importerFinished.countDown()
+                result
+            },
+        )
+        assertTrue(subject.requestPick())
+        subject.onPicked { zip(validPackage()) }
+
+        assertTrue("importer should finish", importerFinished.await(10, TimeUnit.SECONDS))
+        assertTrue("the importer must have committed before cancel", importerCommitted.get())
+        awaitUntil("package committed before cancellation is removed") { packages.list()!!.isEmpty() }
+        assertEquals(LumiAvatarImportPhase.IDLE, subject.state.value.phase)
+    }
+
+    @Test
     fun cancelledImportCannotClobberALaterImport() {
         val blocking = BlockingStream(zipBytes(bigPackage(), stored = true), blockAfterBytes = 4_000)
         val controller = controller()

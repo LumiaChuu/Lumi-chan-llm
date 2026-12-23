@@ -184,6 +184,11 @@ class LumiAvatarImportController(
             } finally {
                 runCatching { guarded.close() } // the importer closes it too; this covers custom importers
             }
+            // The importer may have committed a package before returning. Record it before any
+            // cancellation check so a cancel() racing this boundary still deletes the package.
+            if (result is LumiAvatarImportResult.Success) {
+                committedId = result.packageId
+            }
             currentCoroutineContext().ensureActiveOrThrow()
 
             when (result) {
@@ -199,7 +204,6 @@ class LumiAvatarImportController(
                     fail(myGeneration, error)
                 }
                 is LumiAvatarImportResult.Success -> {
-                    committedId = result.packageId
                     publish(myGeneration, LumiAvatarImportUiState(phase = LumiAvatarImportPhase.VALIDATING))
                     val verification = verifier(packagesDirectory, result.packageId, result.modelManifestPath)
                     currentCoroutineContext().ensureActiveOrThrow()
