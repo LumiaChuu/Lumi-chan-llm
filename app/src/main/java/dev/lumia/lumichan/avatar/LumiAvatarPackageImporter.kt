@@ -121,6 +121,9 @@ object LumiAvatarPackageImporter {
     private val packageIdPattern = Regex("^[A-Za-z0-9_-]{1,64}$")
     private val stagingNamePattern = Regex("^\\.[A-Za-z0-9_-]{1,64}\\.importing$")
 
+    /** Package IDs are caller-supplied identifiers, never paths. */
+    internal fun isValidPackageId(packageId: String): Boolean = packageIdPattern.matches(packageId)
+
     fun importZip(
         archive: InputStream,
         packagesDirectory: File,
@@ -172,7 +175,7 @@ object LumiAvatarPackageImporter {
      * @return true when the package no longer exists afterwards.
      */
     fun deletePackage(packagesDirectory: File, packageId: String): Boolean {
-        if (!packageIdPattern.matches(packageId)) return false
+        if (!isValidPackageId(packageId)) return false
         return try {
             val root = packagesDirectory.toPath().toRealPath()
             val target = root.resolve(packageId)
@@ -191,7 +194,7 @@ object LumiAvatarPackageImporter {
         packageId: String,
         limits: LumiAvatarImportLimits,
     ): LumiAvatarImportResult {
-        if (!packageIdPattern.matches(packageId)) {
+        if (!isValidPackageId(packageId)) {
             return LumiAvatarImportResult.Failure(LumiAvatarImportFailure.INVALID_PACKAGE_ID)
         }
 
@@ -273,7 +276,8 @@ object LumiAvatarPackageImporter {
             val manifests = mutableListOf<String>()
             val buffer = ByteArray(BUFFER_SIZE)
             var entryCount = 0
-            var totalBytes = 0L
+            var totalFileBytes = 0L
+            var totalStreamBytes = 0L
 
             while (true) {
                 val entry = readingArchive(source) { zip.nextEntry } ?: break
@@ -290,16 +294,28 @@ object LumiAvatarPackageImporter {
                 val segments = relativePath.split('/')
                 if (isDirectory) {
                     createDirectoriesNoFollow(staging, segments)
+                    // Directory entries carry no files, but a crafted ZIP can still put
+                    // bytes in them. Drain under the same streaming limits so closeEntry()
+                    // cannot inflate unbounded data unnoticed.
+                    totalStreamBytes += drainEntry(
+                        zip = zip,
+                        source = source,
+                        limits = limits,
+                        totalBytesSoFar = totalStreamBytes,
+                        buffer = buffer,
+                    )
                 } else {
                     val parent = createDirectoriesNoFollow(staging, segments.dropLast(1))
-                    totalBytes += writeEntry(
+                    val written = writeEntry(
                         zip = zip,
                         source = source,
                         target = parent.resolve(segments.last()),
                         limits = limits,
-                        totalBytesSoFar = totalBytes,
+                        totalBytesSoFar = totalStreamBytes,
                         buffer = buffer,
                     )
+                    totalFileBytes += written
+                    totalStreamBytes += written
                     if (relativePath.endsWith(".model3.json", ignoreCase = true)) {
                         manifests += relativePath
                     }
@@ -322,7 +338,7 @@ object LumiAvatarPackageImporter {
             if (manifests.size != 1) {
                 throw ImportAbort(LumiAvatarImportFailure.INVALID_MANIFEST_COUNT)
             }
-            return Extraction(entryCount, registry.fileCount, manifests.toList(), totalBytes)
+            return Extraction(entryCount, registry.fileCount, manifests.toList(), totalFileBytes)
         } finally {
             closeQuietly(zip)
         }
@@ -367,6 +383,31 @@ object LumiAvatarPackageImporter {
                 out.write(buffer, 0, read)
                 entryBytes += chunk
             }
+        }
+        return entryBytes
+    }
+
+    /** Drains an entry that is not written to disk (currently directory entries) under the byte limits. */
+    private fun drainEntry(
+        zip: ZipInputStream,
+        source: ArchiveSource,
+        limits: LumiAvatarImportLimits,
+        totalBytesSoFar: Long,
+        buffer: ByteArray,
+    ): Long {
+        var entryBytes = 0L
+        while (true) {
+            val read = readingArchive(source) { zip.read(buffer) }
+            if (read < 0) break
+            if (read == 0) continue
+            val chunk = read.toLong()
+            if (entryBytes > limits.maxEntryBytes - chunk) {
+                throw ImportAbort(LumiAvatarImportFailure.ENTRY_TOO_LARGE)
+            }
+            if (totalBytesSoFar + entryBytes > limits.maxTotalBytes - chunk) {
+                throw ImportAbort(LumiAvatarImportFailure.PACKAGE_TOO_LARGE)
+            }
+            entryBytes += chunk
         }
         return entryBytes
     }

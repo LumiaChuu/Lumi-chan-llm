@@ -182,6 +182,36 @@ class LumiAvatarPackageVerifierTest {
         )
     }
 
+    @Test
+    fun rejectsUnsafePackageIdsWithoutResolvingOutsideThePackagesRoot() {
+        // A sibling package that "../<root name>/outside" would resolve to if verify()
+        // blindly joined the id onto the packages root.
+        val outside = File(root, "outside")
+        assertTrue(outside.mkdirs())
+        File(outside, "m.model3.json").writeText(manifest())
+        File(outside, "m.moc3").writeBytes(byteArrayOf(1))
+        File(outside, "t0.png").writeBytes(byteArrayOf(2))
+        File(outside, "m.physics3.json").writeText("{}")
+
+        val unsafeIds = listOf(
+            "../${root.name}/outside",
+            outside.absolutePath,
+            "a/b",
+            ".",
+            "..",
+            "",
+            ".pkg.importing",
+            "x".repeat(65),
+        )
+        unsafeIds.forEach { id ->
+            assertEquals(
+                "id '$id' must be rejected before resolving a directory",
+                LumiAvatarPackageVerification.Unreadable,
+                LumiAvatarPackageVerifier.verify(root, id, "m.model3.json"),
+            )
+        }
+    }
+
     // ------------------------------------------------------------- package deletion
 
     @Test

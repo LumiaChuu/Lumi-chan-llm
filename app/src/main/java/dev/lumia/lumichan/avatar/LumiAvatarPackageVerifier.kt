@@ -44,6 +44,9 @@ object LumiAvatarPackageVerifier {
         manifestPath: String,
     ): LumiAvatarPackageVerification {
         return try {
+            if (!LumiAvatarPackageImporter.isValidPackageId(packageId)) {
+                return LumiAvatarPackageVerification.Unreadable
+            }
             val packageRoot = packagesDirectory.toPath().toRealPath().resolve(packageId)
             val rootAttrs = attributes(packageRoot)
             if (rootAttrs == null || !rootAttrs.isDirectory) {
