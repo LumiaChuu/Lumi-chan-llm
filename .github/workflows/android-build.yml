@@ -10,8 +10,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-build-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull requests share a group per ref and supersede each other. Every push or
+  # manual run gets a group per commit, so main runs never cancel or replace one
+  # another (GitHub otherwise drops older *pending* runs even without cancel).
+  group: android-build-${{ github.event_name == 'pull_request' && github.ref || format('sha-{0}', github.sha) }}
+  # Only superseded pull request runs are cancelled. A push to main must run to
+  # completion so every main commit gets an explicit delivery status instead of
+  # being silently cancelled by a newer push.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-debug:
@@ -21,6 +27,8 @@ jobs:
       artifact_delivery_required: ${{ steps.delivery_status.outputs.required }}
       artifact_delivery_status: ${{ steps.delivery_status.outputs.status }}
       artifact_name: ${{ steps.metadata.outputs.artifact_name }}
+      apk_size_bytes: ${{ steps.metadata.outputs.size_bytes }}
+      apk_sha256: ${{ steps.metadata.outputs.sha256 }}
     steps:
       - name: Checkout repository and pinned submodules
         uses: actions/checkout@v5
@@ -181,15 +189,64 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Confirm delivery is not required for pull requests
-        if: needs.build-debug.outputs.artifact_delivery_required != 'true'
+        if: github.event_name == 'pull_request'
         run: echo "No APK artifact delivery was requested for this event."
 
-      - name: Fail when APK artifact delivery failed
-        if: needs.build-debug.outputs.artifact_delivery_required == 'true' && needs.build-debug.outputs.artifact_delivery_status != 'success'
+      # Keyed on the event, not on the build job outputs: if the build job died
+      # before publishing outputs they are empty, and that must not read as
+      # "delivery not required".
+      - name: Fail when APK artifact delivery failed or is unknown
+        if: github.event_name != 'pull_request' && needs.build-debug.outputs.artifact_delivery_status != 'success'
         run: |
           echo "::error title=Debug APK artifact delivery failed::The build/test job is green, but no downloadable APK artifact was uploaded. Fix artifact storage or quota before treating this run as deliverable."
           exit 1
 
-      - name: Confirm APK artifact delivery succeeded
+      # "Uploaded" is not the same as "downloadable and intact". Download the
+      # artifact back from the run and compare it with the values recorded by the
+      # build job before reporting delivery as verified.
+      - name: Download uploaded APK artifact
+        id: download_apk
         if: needs.build-debug.outputs.artifact_delivery_required == 'true' && needs.build-debug.outputs.artifact_delivery_status == 'success'
-        run: echo "Debug APK artifact was uploaded as ${{ needs.build-debug.outputs.artifact_name }}."
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ needs.build-debug.outputs.artifact_name }}
+          path: delivered-apk
+
+      - name: Verify downloaded APK size and SHA-256
+        if: needs.build-debug.outputs.artifact_delivery_required == 'true' && needs.build-debug.outputs.artifact_delivery_status == 'success'
+        shell: bash
+        env:
+          ARTIFACT_NAME: ${{ needs.build-debug.outputs.artifact_name }}
+          EXPECTED_SIZE: ${{ needs.build-debug.outputs.apk_size_bytes }}
+          EXPECTED_SHA256: ${{ needs.build-debug.outputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          cd delivered-apk
+          test -s app-debug.apk
+          test -s app-debug.apk.sha256
+
+          actual_size="$(stat -c '%s' app-debug.apk)"
+          actual_sha="$(sha256sum app-debug.apk | awk '{print $1}')"
+          listed_sha="$(awk '{print $1}' app-debug.apk.sha256)"
+
+          sha256sum -c app-debug.apk.sha256
+
+          if [[ "$actual_size" != "$EXPECTED_SIZE" || "$actual_sha" != "$EXPECTED_SHA256" || "$listed_sha" != "$EXPECTED_SHA256" ]]; then
+            echo "::error title=Downloaded APK does not match build output::size/SHA-256 differ from the build job values."
+            {
+              echo "### APK delivery verification"
+              echo "- Status: **FAILED** — downloaded APK does not match the build output."
+              echo "- Expected: \`${EXPECTED_SIZE}\` bytes, \`${EXPECTED_SHA256}\`"
+              echo "- Actual: \`${actual_size}\` bytes, \`${actual_sha}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          {
+            echo "### APK delivery verification"
+            echo "- Status: **SUCCESS** — artifact downloaded and SHA-256 verified."
+            echo "- Artifact: \`${ARTIFACT_NAME}\`"
+            echo "- Size: \`${actual_size}\` bytes"
+            echo "- SHA-256: \`${actual_sha}\`"
+            echo "- Not verified here: installation on an Android device."
+          } >> "$GITHUB_STEP_SUMMARY"
