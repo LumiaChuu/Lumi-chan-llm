@@ -6,6 +6,7 @@
 - **Lingkup:** Phase 3 — audit kelayakan SDK, lisensi, toolchain, arsitektur, risiko, dan keputusan GO/NO-GO; pembaruan 23 Desember 2026 mengklarifikasi istilah lisensi/distribusi, bukti SDK/toolchain, matriks blocker, kebijakan repo publik, dan jalur artwork/rigging desktop.
 - **Di luar lingkup:** implementasi renderer, penambahan dependency, perubahan kode aplikasi, pembuatan model/aset Cubism, atau merge otomatis.
 - **Status perubahan repositori saat pembaruan:** tidak ada perubahan kode aplikasi/dependency/aset/CI; pembaruan hanya pada dokumen di branch dokumentasi terpisah (`docs/avatar-musetalk-audit`) dari `origin/main` `4413f4f`. PR24/PR25 tidak diubah.
+- **Revisi setelah Phase 4F.1 (23 Desember 2026):** snapshot di bawah mencatat PR25 gagal CI `build-debug` saat audit. Setelah perbaikan Phase 4F.1, run `51279864269` pada head `e8e393b` sukses untuk `build-debug` (unit test, build APK, native llama.cpp, verifikasi `extractNativeLibs=true`). Status ini hanya memperbarui fakta CI PR25; seluruh item UNVERIFIED/BLOCKED dan keputusan **NO-GO** tidak berubah (lihat catatan Bagian 9.1).
 
 > **Keputusan Phase 3: NO-GO untuk memulai implementasi Live2D Cubism nyata saat ini (Phase 4 belum boleh dimulai).**
 > Secara teknis integrasi **layak** dan Java R5 adalah kandidat utama, tetapi gerbang lisensi/distribusi, ketersediaan model rig-ready, dan validasi build/runtime nyata belum terpenuhi. Pembaruan 23 Desember 2026 **tidak mengubah keputusan NO-GO**. Status dapat dinaikkan menjadi **GO** setelah kriteria di Bagian 10 terpenuhi.
@@ -349,6 +350,8 @@ Kategori: **VERIFIED** = fakta yang sudah dicek dari sumber resmi/repo; **UNVERI
 | **BLOCKED** | Uji runtime perangkat ARM64 | Tidak ada perangkat/emulator/KVM di Termux lokal; instrumentasi CI tidak tersedia. | Uji pada perangkat target dan/atau emulator/perangkat API 36 yang relevan setelah build berhasil. |
 
 **Status keputusan:** seluruh item BLOCKED pada gerbang GO (model, lisensi/distribusi, build proof, runtime) masih terbuka; karena itu **NO-GO tetap berlaku**.
+
+**Catatan revisi setelah Phase 4F.1 (23 Desember 2026):** baris baseline di atas mencatat kondisi saat audit dilakukan (`build-debug` PR25 gagal karena kuota penyimpanan artefak GitHub). Run `51279864269` pada head `e8e393b` kini sukses untuk `build-debug`; unit test, build APK, native llama.cpp, dan verifikasi `extractNativeLibs=true` lolos. Kegagalan upload artefak tetap tercatat di log sebagai best-effort karena kuota akun belum diubah. Fakta ini tidak menutup satu pun item UNVERIFIED/BLOCKED dan tidak mengubah keputusan **NO-GO**.
 
 ### 9.2 Risiko lain
 
