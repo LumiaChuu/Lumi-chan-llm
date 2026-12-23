@@ -215,3 +215,100 @@ Recommended by you: keep the 3 newest, delete the other 62.
 3. Any GitHub Release (none created).
 
 Device installation: NOT RUN.
+
+
+## 8. Phase 4H.10 cleanup dry-run (re-verified 2026-12-24, NOTHING DELETED)
+
+Earlier sections are kept unchanged. This section replaces nothing; it records a fresh check against GitHub.
+
+| Item | Result |
+|---|---|
+| PR #27 | open, draft, mergeable `clean`, head `99ec4ae6d21fd2ce4e6ea96842a6e55ad3d2febf`, base `62bcbb13a2cb5ebcc9e451a04a202e7e955f65f0` (main unchanged) |
+| Latest CI on that head | run `51343473900`: success (upload and download/verify steps SKIPPED, as expected for a PR) |
+| Active artifacts | 65 (0 expired); listing identical to section 7.3; the 65 IDs in this document equal the 65 IDs returned by the API |
+| Kept | `17430835165`, `17389677315`, `17386447594` (3 newest, 235,235,827 bytes = 224.3 MiB) |
+| Delete candidates | 62 (4,768,359,527 bytes = 4,547.5 MiB = 4.768 GB) |
+| Per-candidate check | Each of the 62 was fetched individually: ID, name, size, created, expires, run ID and head SHA all match the listing; none expired; no duplicates; none of the 3 kept IDs is in the list; all are named `lumi-chan-debug-apk` |
+| Commit existence | 23 candidates' head SHAs are in the local clone; the other 38 distinct SHAs are not fetched locally but all 38 exist on GitHub (checked by API). The SHA is metadata only; deletion does not depend on it |
+| Mismatches with the documentation | none |
+
+### 8.1 Quota (uncertain)
+
+- The limit of the plan could not be read (billing endpoints blocked). Not known.
+- Arithmetic only: after deleting the 62, usage would be 235,235,827 bytes. One new APK of 124,385,457 bytes gives 359,621,284 bytes;
+  two give 484,006,741 bytes. Whether that fits is **unknown**.
+- Observation, not a fact: the quota was reported as hit at about 5.0 GB listed (5,003,595,354 bytes), so the limit may be near that,
+  but GitHub says usage is recalculated only every 6-12 hours, so the listed size and the billed size can differ.
+- After deletion, GitHub may need 6-12 hours before uploads work again.
+
+### 8.2 Planned operation (NOT executed, needs explicit approval)
+
+Only `DELETE /repos/LumiaChuu/Lumi-chan-llm/actions/artifacts/{id}` for the 62 IDs below, one by one, re-checking before each call that the ID is still
+in this list, is active, and is not one of the 3 kept IDs. No other endpoint, no release, tag, retention or billing change.
+
+```
+17383141409
+17380283949
+17378532178
+17378520066
+17377017794
+17376334214
+17374841747
+17370740261
+17368493772
+17367935104
+17366462967
+17364966279
+17355028795
+17353518683
+17339424228
+17337484738
+17338380692
+17337650939
+17335928516
+17335535502
+17334200234
+17321372259
+17317404233
+17302414778
+17298608904
+17296051879
+17259321091
+17249472655
+17245939297
+17247315297
+17245330568
+17224996745
+17223804942
+17208090299
+17175483263
+17172054769
+17168204354
+17163095878
+17161259528
+17159488645
+17157058195
+17087364694
+17041349771
+17038295399
+17034051130
+17030996033
+17028272016
+17003697261
+16999057222
+16996912335
+16995804744
+16991204585
+16986610444
+16975443033
+16974199352
+16973307202
+16971072900
+16968755208
+16968126215
+16956746626
+16956650885
+16955502133
+```
+
+Reply with explicit approval (for example "approve delete of the 62 IDs in section 8.2") before anything is deleted.
