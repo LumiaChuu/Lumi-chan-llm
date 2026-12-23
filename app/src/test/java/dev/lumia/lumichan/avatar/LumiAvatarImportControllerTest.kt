@@ -183,6 +183,19 @@ class LumiAvatarImportControllerTest {
     }
 
     @Test
+    fun truncatedArchiveIsReportedAsCorruptAndLeavesNothing() {
+        val payload = ByteArray(4000).also { java.util.Random(42).nextBytes(it) }
+        val full = zipBytes(mapOf("m.model3.json" to payload))
+        val truncated = full.copyOf(1500)
+        val controller = controller()
+
+        runImport(controller) { ByteArrayInputStream(truncated) }
+
+        assertError(controller, LumiAvatarImportError.ARCHIVE_CORRUPT, "truncated ZIP")
+        assertNoLeftovers("truncated archive")
+    }
+
+    @Test
     fun oversizedArchiveIsReportedAsTooLarge() {
         val controller = controller(limits = LumiAvatarImportLimits(maxEntries = 10, maxEntryBytes = 16, maxTotalBytes = 32))
 
@@ -235,6 +248,49 @@ class LumiAvatarImportControllerTest {
         )
         assertNull("an invalid package must not be exposed", state.validatedPackage)
         assertNoLeftovers("invalid package must not stay on disk")
+    }
+
+    @Test
+    fun invalidPackageIsDeletedAndIdCanBeReused() {
+        val controller = controller(newPackageId = { "reusable" })
+
+        // Extraction succeeds, but the manifest references files that were not in the ZIP.
+        runImport(controller) { zip(mapOf("m.model3.json" to manifestJson().toByteArray())) }
+        assertError(controller, LumiAvatarImportError.PACKAGE_INVALID)
+        assertFalse("invalid package must be deleted", File(packages, "reusable").exists())
+        assertNoLeftovers("invalid package deletion")
+
+        runImport(controller) { zip(validPackage()) }
+        val state = awaitTerminal(controller)
+        assertEquals("same id must be reusable after deleting the invalid package", LumiAvatarImportPhase.SUCCESS, state.phase)
+        assertEquals("reusable", state.validatedPackage?.packageId)
+        assertTrue("replacement package must be committed", File(packages, "reusable/m.model3.json").isFile)
+        assertNoStaging()
+    }
+
+    @Test
+    fun importingSameArchiveRepeatedlyCreatesIndependentPackages() {
+        val ids = ArrayDeque(listOf("copy-1", "copy-2"))
+        val archive = zipBytes(validPackage())
+        val controller = controller(newPackageId = { ids.removeFirst() })
+
+        runImport(controller) { ByteArrayInputStream(archive) }
+        val first = awaitTerminal(controller)
+        assertEquals(LumiAvatarImportPhase.SUCCESS, first.phase)
+        assertEquals("copy-1", first.validatedPackage?.packageId)
+
+        runImport(controller) { ByteArrayInputStream(archive) }
+        val second = awaitTerminal(controller)
+        assertEquals(LumiAvatarImportPhase.SUCCESS, second.phase)
+        assertEquals("copy-2", second.validatedPackage?.packageId)
+
+        assertEquals("both imports must persist independently", 2, packages.list()!!.count { !it.endsWith(".importing") })
+        listOf("copy-1", "copy-2").forEach { id ->
+            assertTrue("$id manifest", File(packages, "$id/m.model3.json").isFile)
+            assertTrue("$id moc3", File(packages, "$id/m.moc3").isFile)
+            assertTrue("$id texture", File(packages, "$id/t0.png").isFile)
+        }
+        assertNoStaging()
     }
 
     @Test

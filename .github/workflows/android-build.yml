@@ -17,6 +17,10 @@ jobs:
   build-debug:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      artifact_delivery_required: ${{ steps.delivery_status.outputs.required }}
+      artifact_delivery_status: ${{ steps.delivery_status.outputs.status }}
+      artifact_name: ${{ steps.metadata.outputs.artifact_name }}
     steps:
       - name: Checkout repository and pinned submodules
         uses: actions/checkout@v5
@@ -72,14 +76,120 @@ jobs:
             exit 1
           fi
 
-      # GitHub Actions artifact storage is an account-level quota outside this
-      # build. Keep APK publishing best-effort so an exhausted quota is visible in
-      # the step log/annotation without turning a successful test + native +
-      # manifest-verified APK build into a failed required check.
+      - name: Record APK size and SHA-256
+        id: metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          APK_DIR="$(dirname "$APK")"
+          APK_NAME="$(basename "$APK")"
+          SIZE_BYTES="$(stat -c '%s' "$APK")"
+          SHA256="$(sha256sum "$APK" | awk '{print $1}')"
+          ARTIFACT_NAME="lumi-chan-debug-apk-${GITHUB_SHA}"
+
+          (cd "$APK_DIR" && sha256sum "$APK_NAME" > "${APK_NAME}.sha256" && sha256sum -c "${APK_NAME}.sha256")
+
+          echo "size_bytes=$SIZE_BYTES" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Debug APK build output"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Size: \`${SIZE_BYTES}\` bytes"
+            echo "- SHA-256: \`${SHA256}\`"
+            echo "- Artifact name (when delivery is enabled): \`${ARTIFACT_NAME}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # APK delivery is intentionally separate from test/build status and runs only
+      # for push to main and manual workflow runs, not every pull request. Upload is
+      # best-effort here so the build job still records test/native/manifest success;
+      # the subsequent delivery job fails when the artifact was not actually uploaded.
       - name: Upload debug APK
+        id: upload_apk
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         continue-on-error: true
         uses: actions/upload-artifact@v5
         with:
-          name: lumi-chan-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: ${{ steps.metadata.outputs.artifact_name }}
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/app-debug.apk.sha256
+          retention-days: 7
           if-no-files-found: error
+          compression-level: 6
+
+      - name: Report APK delivery status
+        id: delivery_status
+        if: always()
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          UPLOAD_OUTCOME: ${{ steps.upload_apk.outcome }}
+          UPLOAD_URL: ${{ steps.upload_apk.outputs.artifact-url }}
+          ARTIFACT_NAME: ${{ steps.metadata.outputs.artifact_name }}
+          APK_SIZE: ${{ steps.metadata.outputs.size_bytes }}
+          APK_SHA256: ${{ steps.metadata.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          required=false
+          if [[ "$EVENT_NAME" == "push" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            required=true
+          fi
+
+          status="not-required"
+          if [[ "$required" == "true" ]]; then
+            if [[ "$UPLOAD_OUTCOME" == "success" ]]; then
+              status="success"
+            else
+              status="failed"
+            fi
+          fi
+
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### APK artifact delivery"
+            if [[ "$required" != "true" ]]; then
+              echo "- Status: **SKIPPED** — pull request runs do not upload artifacts; use push to main or workflow_dispatch for delivery."
+            elif [[ "$status" == "success" ]]; then
+              echo "- Status: **SUCCESS**"
+              echo "- Artifact: \`${ARTIFACT_NAME}\`"
+              echo "- APK size: \`${APK_SIZE}\` bytes"
+              echo "- APK SHA-256: \`${APK_SHA256}\`"
+              echo "- Download URL: ${UPLOAD_URL}"
+            else
+              echo "- Status: **FAILED** — build/tests succeeded separately, but no downloadable APK artifact was produced."
+              echo "- Artifact: \`${ARTIFACT_NAME}\` (not uploaded)"
+              echo "- APK size: \`${APK_SIZE}\` bytes"
+              echo "- APK SHA-256: \`${APK_SHA256}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [[ "$status" == "failed" ]]; then
+            echo "::error title=APK artifact delivery failed::No APK artifact was uploaded. Check the Upload debug APK step and annotations; build/test status is reported separately."
+          fi
+
+  verify-debug-apk-delivery:
+    name: Verify debug APK delivery
+    needs: build-debug
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Confirm delivery is not required for pull requests
+        if: needs.build-debug.outputs.artifact_delivery_required != 'true'
+        run: echo "No APK artifact delivery was requested for this event."
+
+      - name: Fail when APK artifact delivery failed
+        if: needs.build-debug.outputs.artifact_delivery_required == 'true' && needs.build-debug.outputs.artifact_delivery_status != 'success'
+        run: |
+          echo "::error title=Debug APK artifact delivery failed::The build/test job is green, but no downloadable APK artifact was uploaded. Fix artifact storage or quota before treating this run as deliverable."
+          exit 1
+
+      - name: Confirm APK artifact delivery succeeded
+        if: needs.build-debug.outputs.artifact_delivery_required == 'true' && needs.build-debug.outputs.artifact_delivery_status == 'success'
+        run: echo "Debug APK artifact was uploaded as ${{ needs.build-debug.outputs.artifact_name }}."

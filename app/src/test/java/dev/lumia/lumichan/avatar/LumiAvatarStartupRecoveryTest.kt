@@ -1,5 +1,7 @@
 package dev.lumia.lumichan.avatar
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -12,6 +14,8 @@ import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -184,6 +188,44 @@ class LumiAvatarStartupRecoveryTest {
     }
 
     @Test
+    fun recoversCrashedStagingThenAllowsFreshImportWhileKeepingCommittedPackages() {
+        // Simulates a process killed after extraction created a staging directory but before
+        // cleanup could run. The next process runs startup recovery, then a fresh import.
+        val orphan = File(packages, ".crashed.importing").apply { mkdirs() }
+        File(orphan, "partial.bin").writeBytes(byteArrayOf(1, 2, 3))
+        val committed = File(packages, "existing-package").apply { mkdirs() }
+        File(committed, "m.model3.json").writeText("{}")
+        val recovery = recovery()
+
+        recovery.ensureStarted()
+        val controller = LumiAvatarImportController(
+            scope = scope,
+            ioDispatcher = executor.asCoroutineDispatcher(),
+            packagesDirectory = packages,
+            awaitRecovery = recovery::awaitCompleted,
+            newPackageId = { "fresh-import" },
+        )
+        assertTrue(controller.requestPick())
+        controller.onPicked { ByteArrayInputStream(validZipBytes()) }
+        val state = runBlocking {
+            withTimeout(15_000) {
+                controller.state.first {
+                    it.phase == LumiAvatarImportPhase.SUCCESS || it.phase == LumiAvatarImportPhase.ERROR
+                }
+            }
+        }
+
+        assertEquals("fresh import after recovery should succeed", LumiAvatarImportPhase.SUCCESS, state.phase)
+        assertFalse("crashed staging must be purged", orphan.exists())
+        assertTrue("committed package must survive recovery", File(committed, "m.model3.json").isFile)
+        assertTrue("fresh package must be committed", File(packages, "fresh-import/m.model3.json").isFile)
+        assertTrue(
+            "no staging directory may remain",
+            packages.list()!!.none { it.endsWith(".importing") },
+        )
+    }
+
+    @Test
     fun importerWaitsForRecoveryBeforeStartingToRead() {
         // Contract with the controller: it awaits recovery, so purge finishes before any import
         // creates a staging directory of its own.
@@ -229,6 +271,22 @@ class LumiAvatarStartupRecoveryTest {
             order.toList(),
         )
     }
+
+    private fun validZipBytes(): ByteArray = ByteArrayOutputStream().also { out ->
+        ZipOutputStream(out).use { zip ->
+            fun put(name: String, bytes: ByteArray) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+            put(
+                "m.model3.json",
+                """{"Version":3,"FileReferences":{"Moc":"m.moc3","Textures":["t0.png"]}}""".toByteArray(),
+            )
+            put("m.moc3", byteArrayOf(1, 2, 3))
+            put("t0.png", byteArrayOf(4, 5))
+        }
+    }.toByteArray()
 
     private fun deleteNoFollow(file: File) {
         val path = file.toPath()

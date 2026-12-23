@@ -339,6 +339,56 @@ class LumiAvatarPackageImporterTest {
     }
 
     @Test
+    fun directoryEntryPayloadsAreSubjectToStreamingByteLimits() {
+        withRoot("lumi-avatar-dir-limits-") { root ->
+            val accepted = importZip(
+                root,
+                listOf(
+                    "dir/" to ByteArray(4),
+                    "model.model3.json" to ByteArray(2),
+                ),
+                packageId = "dir-ok",
+                limits = LumiAvatarImportLimits(maxEntries = 10, maxEntryBytes = 8, maxTotalBytes = 8),
+            )
+            assertEquals(
+                "directory payload consumes stream budget but only files count toward extracted bytes",
+                2L,
+                assertSuccess(accepted).totalBytes,
+            )
+
+            val tooLarge = importZip(
+                root,
+                listOf(
+                    "dir/" to ByteArray(9),
+                    "model.model3.json" to ByteArray(1),
+                ),
+                packageId = "dir-big",
+                limits = LumiAvatarImportLimits(maxEntries = 10, maxEntryBytes = 8, maxTotalBytes = 64),
+            )
+            assertFailure("directory entry payload over maxEntryBytes", tooLarge, LumiAvatarImportFailure.ENTRY_TOO_LARGE)
+            assertFalse(File(root, "dir-big").exists())
+            assertNoStaging(root)
+
+            val totalTooLarge = importZip(
+                root,
+                listOf(
+                    "dir/" to ByteArray(6),
+                    "model.model3.json" to ByteArray(5),
+                ),
+                packageId = "dir-total",
+                limits = LumiAvatarImportLimits(maxEntries = 10, maxEntryBytes = 8, maxTotalBytes = 8),
+            )
+            assertFailure(
+                "directory payload plus file payload over maxTotalBytes",
+                totalTooLarge,
+                LumiAvatarImportFailure.PACKAGE_TOO_LARGE,
+            )
+            assertFalse(File(root, "dir-total").exists())
+            assertNoStaging(root)
+        }
+    }
+
+    @Test
     fun invalidLimitsAreRejectedAtConstruction() {
         listOf<() -> LumiAvatarImportLimits>(
             { LumiAvatarImportLimits(maxEntries = 0) },
