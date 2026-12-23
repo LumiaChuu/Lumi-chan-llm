@@ -163,6 +163,28 @@ object LumiAvatarPackageImporter {
         }
     }
 
+    /**
+     * Deletes one committed package by ID. Used to discard a package that was extracted
+     * successfully but then failed validation (or whose import was cancelled after the
+     * commit). Never follows symbolic links, never accepts a path (only an ID matching
+     * the importer's own pattern), and never touches staging directories.
+     *
+     * @return true when the package no longer exists afterwards.
+     */
+    fun deletePackage(packagesDirectory: File, packageId: String): Boolean {
+        if (!packageIdPattern.matches(packageId)) return false
+        return try {
+            val root = packagesDirectory.toPath().toRealPath()
+            val target = root.resolve(packageId)
+            val attrs = readAttributesNoFollow(target) ?: return true // already gone
+            if (!attrs.isDirectory) return false // a symlink or file: refuse to touch it
+            deleteTreeQuietly(target)
+            !exists(target)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun importOwned(
         archive: InputStream,
         packagesDirectory: File,

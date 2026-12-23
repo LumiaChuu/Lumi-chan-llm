@@ -279,6 +279,10 @@ private fun KawaiiChip(
 @Composable
 private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     val state by viewModel.uiState.collectAsState()
+    // Created with the screen so interrupted-import cleanup runs at startup (off the main thread).
+    val avatarViewModel: LumiAvatarImportViewModel = viewModel()
+    val avatarImportState by avatarViewModel.uiState.collectAsState()
+    var avatarOpen by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var settingsOpen by remember { mutableStateOf(false) }
     var modelsOpen by remember { mutableStateOf(false) }
@@ -317,6 +321,11 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importModel(uri)
+    }
+    // SAF only: the system picker grants a one-off read of the chosen document. No storage
+    // permission is requested and the URI is never treated as a file path.
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        avatarViewModel.onDocumentPicked(uri)
     }
     val logExporter = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
@@ -469,6 +478,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         },
                     )
                     KawaiiChip("API", enabled = canInteract, onClick = { cloudApiOpen = true })
+                    KawaiiChip("Avatar", enabled = !state.isGenerating, onClick = { avatarOpen = true })
                     KawaiiChip(
                         "Kepribadian",
                         enabled = canInteract,
@@ -937,6 +947,18 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             onUseLocal = viewModel::selectLocalModel,
             onDelete = viewModel::deleteCloudApiConfig,
             onDismiss = { cloudApiOpen = false },
+        )
+    }
+
+    if (avatarOpen) {
+        AvatarImportDialog(
+            state = avatarImportState,
+            onPick = {
+                if (avatarViewModel.requestPick()) avatarPicker.launch(AvatarArchiveMimeTypes)
+            },
+            onCancel = avatarViewModel::cancel,
+            onAcknowledge = avatarViewModel::acknowledgeResult,
+            onDismiss = { avatarOpen = false },
         )
     }
 

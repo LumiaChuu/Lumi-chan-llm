@@ -72,7 +72,12 @@ jobs:
             exit 1
           fi
 
+      # GitHub Actions artifact storage is an account-level quota outside this
+      # build. Keep APK publishing best-effort so an exhausted quota is visible in
+      # the step log/annotation without turning a successful test + native +
+      # manifest-verified APK build into a failed required check.
       - name: Upload debug APK
+        continue-on-error: true
         uses: actions/upload-artifact@v5
         with:
           name: lumi-chan-debug-apk
