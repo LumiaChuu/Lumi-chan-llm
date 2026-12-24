@@ -65,10 +65,10 @@ applies to both `--output DIR` and `--output=DIR` forms.
 Examples:
 
 ```sh
-# Default set (13 fixtures, no large group)
+# Default set (14 fixtures, no large group)
 tools/phase4h-fixtures/run.sh --output "$TMPDIR/lumi-phase4h-fixtures"
 
-# Everything, including the large group (15 fixtures)
+# Everything, including the large group (16 fixtures)
 tools/phase4h-fixtures/run.sh --output "$TMPDIR/lumi-phase4h-fixtures-large" --include-large
 
 # Single fixture
@@ -106,6 +106,7 @@ large-valid fixtures must be re-checked.
 | `two-manifests.zip` | Two `*.model3.json` files plus referenced moc/texture | T5 |
 | `traversal.zip` | Raw entry names `../escape.txt` and `/tmp/escape.txt` preserved verbatim (+ a manifest) | T6 |
 | `duplicate.zip` | Two exact `t0.png` entries (created via a same-length placeholder name patched in both ZIP headers, since `java.util.zip` refuses duplicate names) **plus** a `T0.PNG` case-collision entry | T7 |
+| `case-collision.zip` | `Textures/T0.png` + `Textures/t0.png` (names differ only by capitalization, **no exact duplicate**) + `m.model3.json` referencing the lowercase texture + `m.moc3`; isolated case-collision selection | T7 |
 | `oversized-entry.zip` | `t0.png` of **129 MiB uncompressed** (128 MiB limit + 1 MiB), streamed from a reusable 8 KiB seeded block. The fixture *file* is <1 MiB because the repetitive payload DEFLATEs efficiently — the limit is exceeded on the decompressed stream during import, which is how the importer measures it | T8 |
 | `many-entries.zip` | **2049 entries** total (manifest + moc + texture + 2046 fillers), exactly one above the 2048 limit | T8 |
 | `large-valid.zip` | Valid package with a **64 MiB** `t0.png` (within the 128 MiB/512 MiB limits), streamed; fixture file <1 MiB compressed, decompresses to 64 MiB on import | T8, T9, T10, T11, T14 |
@@ -117,14 +118,18 @@ serves five cases, and two §3 fixtures (`valid-nested.zip`, `empty.zip`)
 have no dedicated T-case in the plan — see the table. That is a plan gap
 to ratify, not something this tool invents mappings for.
 
-Known bundling limitation: the plan's T7 mentions selecting
-`duplicate.zip` and then a separate case-collision variant. This tool
-ships the 15 named fixtures only, so `duplicate.zip` bundles both defects.
-The on-device importer stops at the first (exact) duplicate; the
-case-collision entry is proven present by name scans (verifier + Python
-cross-check) but cannot be exercised in isolation on device without an
-additional fixture file. Recommend approving such a 16th fixture as a
-follow-up if isolated case-collision device coverage is wanted.
+Case-collision isolation (Phase 4H.31): `case-collision.zip` covers the
+second selection of T7 step 1 in isolation. It contains no exact
+duplicate; the production importer's case-folded entry registry rejects
+it at the second texture entry. The regression suite proves this by
+compiling the actual production `LumiAvatarPackageImporter` (read-only
+source, pure JVM) together with `tests/CaseCollisionImportCheck.kt` and
+asserting a `DUPLICATE_ENTRY` rejection with an empty packages
+directory — importer logic is never copied into the tool. On-device T7
+execution with both fixtures still remains. `duplicate.zip` is retained
+unchanged as the exact-duplicate selection; it also contains a trailing
+`T0.PNG` entry, but the importer stops at the exact duplicate first,
+which is precisely why the isolated fixture exists.
 
 ## Manifest and verifying SHA-256
 
@@ -205,7 +210,9 @@ without writing through (final/ancestor/intermediate/existing-subdir/
 outside-target links, regular file as a path component) with normal
 absolute and nested paths as positive controls, plus CLI cases where
 option-like tokens must not be consumed as values for `--output`/`--only`
-(including `--option=value` forms and `--help`). It runs in a private
+(including `--option=value` forms and `--help`). It also generates
+`case-collision.zip` and verifies the actual production importer rejects
+it with `DUPLICATE_ENTRY` (Phase 4H.31; see above). It runs in a private
 mktemp sandbox and needs no network, Gradle, or Android SDK.
 
 ## Limitations and determinism guarantees

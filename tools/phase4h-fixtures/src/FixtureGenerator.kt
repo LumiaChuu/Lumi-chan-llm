@@ -144,6 +144,11 @@ object FixtureGenerator {
             large = false,
         ) { out, _ -> out.write(buildDuplicateZipBytes()) },
         FixtureSpec(
+            "case-collision.zip", "duplicate",
+            "Textures/T0.png and Textures/t0.png differ only by capitalization; no exact duplicate entry",
+            large = false,
+        ) { out, _ -> out.write(buildCaseCollisionZipBytes()) },
+        FixtureSpec(
             "oversized-entry.zip", "size-limit",
             "t0.png entry of 129 MiB uncompressed, above the 128 MiB per-entry limit; streamed",
             large = true,
@@ -281,6 +286,26 @@ object FixtureGenerator {
         require(replaced == 2) { "duplicate builder: expected 2 header renames, got $replaced" }
         return bytes
     }
+
+    /**
+     * Isolated case-collision fixture for T7 step 1 (added in Phase 4H.31):
+     * `Textures/T0.png` and `Textures/t0.png` differ only by capitalization
+     * and there is no exact duplicate. Both texture entries precede the
+     * collision point and every name is otherwise importer-valid, so a
+     * streaming importer reaches its case-folded duplicate check exactly
+     * at the second texture entry. The manifest references the lowercase
+     * path; rejection happens during extraction, before manifest-count
+     * or reference validation. Unlike duplicate.zip, no header patching
+     * is needed because the two names are byte-distinct.
+     */
+    private fun buildCaseCollisionZipBytes(): ByteArray = zipBytes(
+        listOf(
+            VALID_MANIFEST to manifestJson("m.moc3", listOf("Textures/t0.png")),
+            "m.moc3" to mocBytes(),
+            "Textures/T0.png" to pngBytes(PNG_SEED_B),
+            "Textures/t0.png" to pngBytes(PNG_SEED_A),
+        ),
+    )
 
     private fun buildTraversalZipBytes(): ByteArray = zipBytes(
         listOf(
@@ -547,6 +572,29 @@ object FixtureVerifier {
                     val folded = names.map { it.lowercase() }
                     check(folded.size != folded.toSet().size, "duplicate.zip must contain a case-folded duplicate, was $names")
                     check(names.count { it == "t0.png" } == 2, "duplicate.zip must contain t0.png exactly twice, was $names")
+                }
+                "case-collision.zip" -> {
+                    val probes = probeAll(file)
+                    expect(
+                        "case-collision.zip entry names",
+                        probes.map { it.name },
+                        listOf("m.model3.json", "m.moc3", "Textures/T0.png", "Textures/t0.png"),
+                    )
+                    val names = probes.map { it.name }
+                    check(names.toSet().size == names.size, "case-collision.zip must contain no exact duplicate entry name, was $names")
+                    val folded = names.map { it.lowercase() }
+                    check(
+                        folded.toSet().size < folded.size,
+                        "case-collision.zip must contain a case-folded collision (Textures/T0.png vs Textures/t0.png), was $names",
+                    )
+                    check(probes.all { it.size > 0L }, "case-collision.zip entries must be non-empty")
+                    val manifest = probes.firstOrNull { it.name == "m.model3.json" }?.capture
+                    check(
+                        manifest != null && manifest.contentEquals(
+                            FixtureGenerator.manifestJson("m.moc3", listOf("Textures/t0.png")),
+                        ),
+                        "case-collision.zip manifest content mismatch",
+                    )
                 }
                 "oversized-entry.zip" -> {
                     val probes = probeAll(file)

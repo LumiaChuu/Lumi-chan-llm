@@ -7,6 +7,9 @@
 #   M1 - option-like tokens are never consumed as option values
 #        (--output/--only), missing values and unknown options are
 #        rejected before the filesystem is touched.
+#   K  - the isolated case-collision fixture (4H.31) has no exact
+#        duplicate and is rejected by the ACTUAL production importer
+#        (compiled read-only from production source, never copied).
 #
 # Everything runs inside a private mktemp sandbox that is removed on exit
 # (set KEEP_WORK=1 to keep it). The jar is reused/built at
@@ -215,6 +218,52 @@ expect_zero "C7 valid --force rerun works" gen --output "$WORK/cli7-eq" --force 
 # 8. Help still works.
 expect_zero "C8 --help works" gen --help
 if grep -q "Phase 4H deterministic" "$LOG"; then ok "C8 help text present"; else bad "C8 help text missing"; fi
+
+# ------------------------------------------------------- K case-collision
+
+KDIR="$WORK/case-collision"
+mkdir -p "$KDIR/packages"
+expect_zero "K1 case-collision.zip generates (built-in shape verify)" gen --output "$KDIR/out" --only case-collision.zip
+if [ -f "$KDIR/out/case-collision.zip" ]; then ok "K1 fixture written"; else bad "K1 fixture missing"; fi
+
+# K2-K6: compile the ACTUAL production importer (read-only source) together
+# with tests/CaseCollisionImportCheck.kt and run a real import. No importer
+# logic is duplicated in this script or the harness.
+REPO_ROOT=$(CDPATH= cd -- "$TOOL_DIR/../.." && pwd)
+IMPORTER_SRC="$REPO_ROOT/app/src/main/java/dev/lumia/lumichan/avatar/LumiAvatarPackageImporter.kt"
+HARNESS_SRC="$TOOL_DIR/tests/CaseCollisionImportCheck.kt"
+if [ -f "$IMPORTER_SRC" ] && [ -f "$HARNESS_SRC" ]; then
+    if kotlinc -J-Xmx512m -include-runtime -d "$KDIR/import-check.jar" "$IMPORTER_SRC" "$HARNESS_SRC" >"$KDIR/import-compile.log" 2>&1; then
+        ok "K2 production importer harness compiles"
+    else
+        bad "K2 production importer harness compile failed"
+        sed 's/^/    | /' "$KDIR/import-compile.log" | head -20
+    fi
+    if [ -f "$KDIR/import-check.jar" ]; then
+        java -Xmx128m -jar "$KDIR/import-check.jar" "$KDIR/out/case-collision.zip" "$KDIR/packages" >"$KDIR/import.log" 2>&1
+        _code=$?
+        if [ "$_code" -eq 0 ] && grep -q "^FAILURE_REASON=DUPLICATE_ENTRY$" "$KDIR/import.log"; then
+            ok "K3 production importer rejects case collision (DUPLICATE_ENTRY)"
+        else
+            bad "K3 production importer did not reject with DUPLICATE_ENTRY"
+            sed 's/^/    | /' "$KDIR/import.log" | head -20
+        fi
+        _entries=$(grep -c "^ENTRY=" "$KDIR/import.log")
+        if [ "$_entries" = "4" ] && grep -Fqx "ENTRY=Textures/T0.png" "$KDIR/import.log" && grep -Fqx "ENTRY=Textures/t0.png" "$KDIR/import.log"; then
+            ok "K4 both case-variant entries present (4 entries)"
+        else
+            bad "K4 expected entry names not found in importer harness output"
+        fi
+        if [ -z "$(grep "^ENTRY=" "$KDIR/import.log" | sort | uniq -d)" ]; then
+            ok "K5 no exact duplicate entry names"
+        else
+            bad "K5 exact duplicate entry names present"
+        fi
+        assert_empty "K6 packages dir left empty by rejected import" "$KDIR/packages"
+    fi
+else
+    bad "K2 production importer source or harness missing (IMPORTER_SRC=$IMPORTER_SRC)"
+fi
 
 echo "----------------------------------------"
 echo "regression: $PASS passed, $FAIL failed"
