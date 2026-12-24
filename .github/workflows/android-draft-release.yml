@@ -7,6 +7,9 @@ name: Android draft release
 # - Never triggered by push, pull_request, schedule or tags.
 # - Never publishes: the release stays a draft.
 # - Never overwrites: if the release identity already exists, the run fails.
+# - GITHUB_TOKEN is read-only in every job. Release writes use a separate,
+#   short-lived GitHub App installation token that is created only after all
+#   build steps and exposed only to the Release API steps.
 # - Details: docs/testing/PHASE4H17_PRIVATE_DRAFT_RELEASE.md
 
 on:
@@ -89,19 +92,42 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    # This is the only job with write access. It is also the only job that
-    # builds, because the APK cannot be handed to another job without an Actions
-    # artifact (the storage this workflow avoids). Token exposure is limited:
-    # checkout does not persist credentials and GH_TOKEN is set only on the
-    # release steps below.
+    # GITHUB_TOKEN stays read-only here. Setting contents: write on this job would
+    # hand a write-capable token to every action in it (checkout, setup-*,
+    # Gradle), even without GH_TOKEN. Release writes use a separate GitHub App
+    # installation token instead (see the "Create short-lived release App token"
+    # step). It is generated after the build and is passed only to API steps.
+    # The build and release stay in one job because the APK cannot move between
+    # jobs without an Actions artifact, which is the quota-blocked resource.
     permissions:
-      contents: write
+      contents: read
     env:
       SHA: ${{ needs.prepare.outputs.sha }}
       SHORT_SHA: ${{ needs.prepare.outputs.short_sha }}
       TAG: ${{ needs.prepare.outputs.tag }}
       REPO: ${{ github.repository }}
     steps:
+      - name: Check release App credentials are configured
+        shell: bash
+        env:
+          HAS_CLIENT_ID: ${{ secrets.LUMI_RELEASE_APP_CLIENT_ID != '' }}
+          HAS_PRIVATE_KEY: ${{ secrets.LUMI_RELEASE_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          missing=0
+          if [[ "$HAS_CLIENT_ID" != "true" ]]; then
+            echo "::error::Repository secret LUMI_RELEASE_APP_CLIENT_ID is not set."
+            missing=1
+          fi
+          if [[ "$HAS_PRIVATE_KEY" != "true" ]]; then
+            echo "::error::Repository secret LUMI_RELEASE_APP_PRIVATE_KEY is not set."
+            missing=1
+          fi
+          if [[ "$missing" -ne 0 ]]; then
+            echo "::error::Release GitHub App credentials are missing. Nothing was built or created. See docs/testing/PHASE4H17_PRIVATE_DRAFT_RELEASE.md section 'GitHub App setup'."
+            exit 1
+          fi
+
       - name: Initialise status file
         shell: bash
         run: |
@@ -126,7 +152,10 @@ jobs:
             exit 1
           fi
 
-      - name: Refuse to reuse an existing release or tag
+      # Early fail-fast check with the read-only GITHUB_TOKEN. It sees published
+      # releases and tags only; drafts are visible to write-capable tokens only,
+      # so the authoritative check (with drafts) runs again right before creation.
+      - name: Refuse to reuse an existing release or tag (read-only view)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -212,11 +241,25 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "CHECKSUM_SUCCESS=SUCCESS" >> "$RUNNER_TEMP/delivery-status.txt"
 
+      # All build, setup and test steps are finished before this step. Only the
+      # Release API steps below reference the token output. The private key is
+      # passed to this one step only. Scope: this repository, contents: write.
+      # The action revokes the token in its post step when the job ends.
+      - name: Create short-lived release App token
+        id: app_token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.LUMI_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LUMI_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
       - name: Create private draft release
         id: create
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
           APK_NAME: ${{ steps.package.outputs.apk_name }}
           APK_SIZE: ${{ steps.package.outputs.size }}
           APK_SHA256: ${{ steps.package.outputs.sha256 }}
@@ -265,7 +308,7 @@ jobs:
         id: upload
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
           RELEASE_ID: ${{ steps.create.outputs.release_id }}
           APK_NAME: ${{ steps.package.outputs.apk_name }}
         run: |
@@ -296,7 +339,7 @@ jobs:
         id: verify_download
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
           APK_NAME: ${{ steps.package.outputs.apk_name }}
           APK_SIZE: ${{ steps.package.outputs.size }}
           APK_SHA256: ${{ steps.package.outputs.sha256 }}
@@ -331,7 +374,7 @@ jobs:
       - name: Record verification in draft release notes
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
           RELEASE_ID: ${{ steps.create.outputs.release_id }}
         run: |
           set -euo pipefail
