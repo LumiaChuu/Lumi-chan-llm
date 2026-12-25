@@ -80,6 +80,7 @@ dependencies {
     // Android's org.json stubs throw in local JVM tests; use the compatible
     // JSON implementation so CloudLlmEngine's real payload code is exercised.
     testImplementation("org.json:json:20240303")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
