@@ -261,6 +261,10 @@ internal object CloudSseParser {
 internal class CloudLlmEngine(
     private val config: CloudApiConfig,
     initialSystemPrompt: String,
+    private val openConnection: (URL) -> HttpURLConnection = {
+        it.openConnection() as HttpURLConnection
+    },
+    private val readTimeoutMs: Int = READ_TIMEOUT_MS,
 ) : LocalLlmEngine {
 
     /** Optional callback for performance metrics. */
@@ -351,10 +355,10 @@ internal class CloudLlmEngine(
                     try {
                         // Always open a fresh HttpURLConnection instance; draining and closing
                         // the response stream lets the platform HTTP pool reuse keep-alive sockets.
-                        connection = (endpointUrl.openConnection() as HttpURLConnection).apply {
+                        connection = openConnection(endpointUrl).apply {
                             requestMethod = "POST"
                             connectTimeout = CONNECT_TIMEOUT_MS
-                            readTimeout = READ_TIMEOUT_MS
+                            readTimeout = readTimeoutMs
                             doOutput = true
                             setFixedLengthStreamingMode(payloadBytes.size)
                             setRequestProperty("Authorization", "Bearer ${config.apiKey}")
