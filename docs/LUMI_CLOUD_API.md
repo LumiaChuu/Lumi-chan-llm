@@ -11,6 +11,8 @@ Cloud mode is optional and disabled until the user configures it. Local GGUF inf
 
 Model IDs and base URLs are editable in the **API** dialog. Defaults can change as providers retire models; enter the current model ID supplied by the provider if a default is rejected.
 
+OpenRouter model IDs use the `publisher/model` form. For example, NVIDIA Nemotron 3 Ultra (free) uses `nvidia/nemotron-3-ultra-550b-a55b:free`. When loading an existing OpenRouter profile, Lumi migrates the known legacy typo `nvidia_nemotron-3-ultra-550b-a55b:free` to that canonical ID. Other model IDs and providers are left unchanged.
+
 ## Configuration and storage
 
 - The profile (provider, base URL, model, API key) is encrypted with AES-256-GCM using an Android Keystore key and stored in app-private SharedPreferences (`lumi_cloud_api_secure`).

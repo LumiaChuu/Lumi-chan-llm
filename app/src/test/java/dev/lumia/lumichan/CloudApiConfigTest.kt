@@ -23,6 +23,31 @@ class CloudApiConfigTest {
     }
 
     @Test
+    fun migratesKnownMalformedOpenRouterNemotronModelId() {
+        val legacy = CloudApiConfig(
+            provider = CloudApiProvider.OPENROUTER,
+            baseUrl = CloudApiProvider.OPENROUTER.defaultBaseUrl,
+            model = " nvidia_nemotron-3-ultra-550b-a55b:free ",
+            apiKey = "secret",
+        )
+
+        assertEquals(
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+            legacy.normalized().model,
+        )
+
+        // Do not rewrite unrelated model IDs or profiles from other providers.
+        assertEquals(
+            "vendor_model:free",
+            legacy.copy(model = "vendor_model:free").normalized().model,
+        )
+        assertEquals(
+            "nvidia_nemotron-3-ultra-550b-a55b:free",
+            legacy.copy(provider = CloudApiProvider.CUSTOM).normalized().model,
+        )
+    }
+
+    @Test
     fun rejectsInsecureOrIncompleteProfiles() {
         assertThrows(IllegalArgumentException::class.java) {
             CloudApiConfig(CloudApiProvider.CUSTOM, "http://example.com/v1", "model", "secret").validate()
