@@ -11,7 +11,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -398,8 +400,12 @@ internal class CloudLlmEngine(
                         headersEndMs = System.currentTimeMillis()
 
                         if (httpStatus !in 200..299) {
-                            // Drain error stream so sockets do not linger, without surfacing body text.
-                            runCatching { connection.errorStream?.use { it.readBytes() } }
+                            // Drain the error stream so sockets do not linger. A bounded copy is kept
+                            // only so a short, sanitized provider message can be shown for request
+                            // errors (see httpFailureMessage); other bodies are never surfaced.
+                            val errorBody = runCatching {
+                                connection.errorStream?.use { readBounded(it, ERROR_BODY_LIMIT_BYTES) }
+                            }.getOrNull()
                             if (isTransientStatus(httpStatus) && attempt < MAX_RETRIES && !requestCancelled.get()) {
                                 disconnectAsync(clearActiveIfSame(connection))
                                 connection = null
@@ -408,7 +414,7 @@ internal class CloudLlmEngine(
                                 delay(RETRY_BACKOFF_MS * attempt)
                                 continue
                             }
-                            throw IllegalStateException("Cloud API gagal (HTTP $httpStatus): ${mapHttpError(httpStatus)}")
+                            throw IllegalStateException(httpFailureMessage(httpStatus, errorBody))
                         }
 
                         BufferedReader(
@@ -540,6 +546,33 @@ internal class CloudLlmEngine(
     private fun isTransientStatus(status: Int): Boolean =
         status == 429 || status == 502 || status == 503 || status == 504
 
+    /** Reads the whole stream (so the socket can be reused) but keeps at most [limit] bytes. */
+    private fun readBounded(stream: InputStream, limit: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(2048)
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            val room = limit - out.size()
+            if (room > 0) out.write(buffer, 0, minOf(read, room))
+        }
+        return out.toByteArray()
+    }
+
+    private fun httpFailureMessage(status: Int, body: ByteArray?): String {
+        val parts = mutableListOf("Cloud API gagal (HTTP $status): ${mapHttpError(status)}")
+        if (status in DETAIL_STATUSES) {
+            extractProviderDetail(body, config.apiKey)?.let { parts += "Pesan provider: $it" }
+        }
+        if (status == 404 &&
+            config.provider == CloudApiProvider.OPENROUTER &&
+            config.model.trim().endsWith(":free")
+        ) {
+            parts += OPENROUTER_FREE_HINT
+        }
+        return parts.joinToString(" · ")
+    }
+
     private fun mapHttpError(status: Int): String = when (status) {
         400 -> "Permintaan tidak valid (cek model/parameter)"
         401 -> "API key tidak sah atau kedaluwarsa"
@@ -555,5 +588,50 @@ internal class CloudLlmEngine(
         const val READ_TIMEOUT_MS = 120_000
         const val MAX_RETRIES = 2
         const val RETRY_BACKOFF_MS = 500L
+
+        private const val ERROR_BODY_LIMIT_BYTES = 16 * 1024
+        private const val MAX_PROVIDER_DETAIL_CHARS = 200
+
+        // Only errors about the request itself carry a message that is safe and
+        // useful to show. 401/403 bodies may echo key fragments or user input.
+        private val DETAIL_STATUSES = setOf(400, 404, 422)
+
+        private const val OPENROUTER_FREE_HINT =
+            "Model gratis OpenRouter bisa 404 bila model sudah dihapus atau privasi akun " +
+                "menolak endpoint gratis (openrouter.ai/settings/privacy). Coba model lain di dialog API."
+
+        private val whitespaceRun = Regex("[\\p{Cntrl}\\s]+")
+        private val opaqueToken = Regex("[A-Za-z0-9_-]{40,}")
+
+        /**
+         * Extracts a short, safe-to-display message from a provider's JSON error body
+         * (`{"error":{"message":"..."}}`, `{"error":"..."}` or `{"message":"..."}`).
+         * Non-JSON bodies yield null. The configured API key and any long opaque
+         * token are redacted, whitespace is collapsed and the result is truncated.
+         */
+        internal fun extractProviderDetail(body: ByteArray?, apiKey: String): String? {
+            if (body == null || body.isEmpty()) return null
+            val text = String(body, StandardCharsets.UTF_8).trim()
+            if (!text.startsWith("{")) return null
+            val raw = runCatching {
+                val root = JSONObject(text)
+                when (val error = root.opt("error")) {
+                    is JSONObject -> error.optString("message", "")
+                    is String -> error
+                    else -> root.optString("message", "")
+                }
+            }.getOrNull() ?: return null
+
+            var cleaned = raw
+            if (apiKey.length >= 4) cleaned = cleaned.replace(apiKey, "[disamarkan]")
+            cleaned = cleaned.replace(opaqueToken, "[disamarkan]")
+            cleaned = cleaned.replace(whitespaceRun, " ").trim()
+            if (cleaned.isEmpty()) return null
+            return if (cleaned.length > MAX_PROVIDER_DETAIL_CHARS) {
+                cleaned.take(MAX_PROVIDER_DETAIL_CHARS).trimEnd() + "…"
+            } else {
+                cleaned
+            }
+        }
     }
 }

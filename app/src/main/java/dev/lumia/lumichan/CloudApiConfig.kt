@@ -49,8 +49,10 @@ data class CloudApiConfig(
 
     fun normalized(): CloudApiConfig {
         val trimmedModel = model.trim()
-        // Migrate the exact malformed OpenRouter model ID observed in older
-        // saved profiles. OpenRouter uses "publisher/model", not an underscore.
+        // Defensive migration for one OpenRouter ID that was seen with an underscore.
+        // OpenRouter uses "publisher/model". Note that diagnostic logs used to print
+        // "/" as "_" for every model, so an underscore in an old log line does NOT
+        // mean the saved ID was malformed; only this exact value is rewritten.
         val normalizedModel = if (
             provider == CloudApiProvider.OPENROUTER &&
             trimmedModel == "nvidia_nemotron-3-ultra-550b-a55b:free"

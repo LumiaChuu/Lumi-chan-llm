@@ -121,6 +121,93 @@ class CloudLlmEngineHttpTest {
     }
 
     @Test
+    fun requestErrorsShowTheProvidersOwnShortMessage() = runBlocking {
+        withServer { server ->
+            server.enqueue(
+                MockResponse().setResponseCode(404).setHeader("Content-Type", "application/json")
+                    .setBody("""{"error":{"message":"No endpoints found matching your data policy (Free model publication)","code":404}}"""),
+            )
+            val error = runCatching { engine(server).generate("prompt", 32).toList() }.exceptionOrNull()
+            val message = requireNotNull(error).message.orEmpty()
+            assertTrue(message, message.contains("HTTP 404"))
+            assertTrue(message, message.contains("Pesan provider: No endpoints found matching your data policy"))
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test
+    fun providerMessageIsRedactedOfApiKeyAndLongTokens() = runBlocking {
+        withServer { server ->
+            val longToken = "x".repeat(60)
+            server.enqueue(
+                MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json")
+                    .setBody("""{"error":{"message":"bad key test-secret and token $longToken"}}"""),
+            )
+            val error = runCatching { engine(server).generate("prompt", 32).toList() }.exceptionOrNull()
+            val message = requireNotNull(error).message.orEmpty()
+            assertFalse(message, message.contains("test-secret"))
+            assertFalse(message, message.contains(longToken))
+            assertTrue(message, message.contains("[disamarkan]"))
+        }
+    }
+
+    @Test
+    fun authErrorsNeverShowTheProviderMessage() = runBlocking {
+        listOf(401, 403).forEach { status ->
+            withServer { server ->
+                server.enqueue(
+                    MockResponse().setResponseCode(status).setHeader("Content-Type", "application/json")
+                        .setBody("""{"error":{"message":"Incorrect API key provided: sk-abc***xyz"}}"""),
+                )
+                val error = runCatching { engine(server).generate("prompt", 32).toList() }.exceptionOrNull()
+                val message = requireNotNull(error).message.orEmpty()
+                assertTrue(message, message.contains("HTTP $status"))
+                assertFalse(message, message.contains("Pesan provider"))
+                assertFalse(message, message.contains("sk-abc"))
+            }
+        }
+    }
+
+    @Test
+    fun openRouterFreeModel404AddsAccountHintButPaidModelDoesNot() = runBlocking {
+        val openRouter = CloudApiProvider.OPENROUTER
+        withServer { server ->
+            server.enqueue(MockResponse().setResponseCode(404).setBody("not json"))
+            val freeConfig = config(server, openRouter).copy(model = "deepseek/deepseek-chat-v3-0324:free")
+            val error = runCatching { engine(server, freeConfig).generate("prompt", 32).toList() }.exceptionOrNull()
+            val message = requireNotNull(error).message.orEmpty()
+            assertTrue(message, message.contains("openrouter.ai/settings/privacy"))
+            assertFalse(message, message.contains("Pesan provider"))
+        }
+        withServer { server ->
+            server.enqueue(MockResponse().setResponseCode(404).setBody("not json"))
+            val error = runCatching { engine(server, config(server, openRouter)).generate("prompt", 32).toList() }.exceptionOrNull()
+            assertFalse(requireNotNull(error).message.orEmpty().contains("openrouter.ai/settings/privacy"))
+        }
+    }
+
+    @Test
+    fun extractProviderDetailHandlesSupportedShapesAndRejectsTheRest() {
+        fun detail(body: String?) = CloudLlmEngine.extractProviderDetail(body?.toByteArray(), "test-secret")
+
+        assertEquals("model not found", detail("""{"error":{"message":"model not found"}}"""))
+        assertEquals("model not found", detail("""{"error":"model not found"}"""))
+        assertEquals("model not found", detail("""{"message":"model not found"}"""))
+        assertEquals("a b c", detail("""{"error":{"message":"  a\n\tb   c  "}}"""))
+        assertEquals(null, detail(null))
+        assertEquals(null, detail(""))
+        assertEquals(null, detail("plain text secret-body"))
+        assertEquals(null, detail("""{"error":{"code":404}}"""))
+        assertEquals(null, detail("""{"error":null}"""))
+        assertEquals(null, detail("""{"error":{"message":"   "}}"""))
+        assertEquals(null, detail("""{"error":"""))
+
+        val truncated = requireNotNull(detail("""{"error":{"message":"${"word ".repeat(100)}"}}"""))
+        assertTrue(truncated.length <= 201)
+        assertTrue(truncated.endsWith("…"))
+    }
+
+    @Test
     fun retriesEveryConfiguredTransientStatusAtMostTwice() = runBlocking {
         listOf(429, 502, 503, 504).forEach { transientStatus ->
             withServer { server ->
