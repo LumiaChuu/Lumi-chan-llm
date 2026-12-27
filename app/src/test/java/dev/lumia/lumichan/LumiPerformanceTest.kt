@@ -83,7 +83,7 @@ class LumiPerformanceTest {
 
         assertTrue(line.startsWith("perf_cloud"))
         assertTrue(line.contains("provider=OpenRouter"))
-        assertTrue(line.contains("model=openai_gpt-4o-mini"))
+        assertTrue(line.contains("model=openai/gpt-4o-mini"))
         assertTrue(line.contains("conn_headers_ms=450"))
         assertTrue(line.contains("first_sse_ms=520"))
         assertTrue(line.contains("ttft_vis_ms=600"))

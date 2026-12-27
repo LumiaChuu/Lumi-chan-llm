@@ -139,7 +139,10 @@ internal object LumiPerformance {
     private const val MAX_EVENTS = 200
     private val events = mutableListOf<String>()
     private val lock = Any()
-    private val valueSanitizer = Regex("[,/\\r\\n]")
+    // Only the field separator and line breaks can corrupt a key=value log line.
+    // "/" must be kept: provider model IDs such as "deepseek/deepseek-chat" are
+    // namespaced, and rewriting it made logs show IDs that were never sent.
+    private val valueSanitizer = Regex("[,\\r\\n]")
 
     fun record(event: String) {
         synchronized(lock) {

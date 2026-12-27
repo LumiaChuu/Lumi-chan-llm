@@ -29,7 +29,9 @@ OpenRouter model IDs use the `publisher/model` form. For example, NVIDIA Nemotro
 ## Request behavior
 
 - Each cloud request is stateless: it sends the current system prompt, a bounded recent transcript (up to 6 messages / 2,400 chars, escaped as untrusted data), up to 4 approved memories (up to 1,000 chars), and the latest user message.
-- HTTP errors surface only the status code, not the response body (which may echo request metadata).
+- HTTP errors surface the status code and a fixed explanation. For request errors only (400, 404, 422) the provider's own short JSON `error.message` is appended as `Pesan provider: …`, so a 404 says why (for example "No endpoints found matching your data policy"). It is capped at 200 characters, whitespace-collapsed, and the configured API key and any long opaque token are redacted. Bodies of other statuses (401, 403, 5xx) and non-JSON bodies are never shown, because they may echo key fragments or request content.
+- A 404 for an OpenRouter model ending in `:free` adds a hint: free models can be removed, or blocked when the account's privacy settings reject free endpoints (openrouter.ai/settings/privacy).
+- Diagnostic `perf_cloud` log lines print the model ID exactly as sent (including `/`); only commas and line breaks are replaced.
 - Streaming responses are filtered through the same reasoning-marker filter as local responses.
 - If a provider or proxy answers HTTP 200 with a plain single-line JSON body instead of an event stream, an `error` object is reported as a failure and a complete non-streamed `choices[0].message.content` is shown as the reply, rather than producing a silent empty reply. Multi-line (pretty-printed) JSON bodies are not parsed and still end as an empty reply.
 - A malformed endpoint (for example one containing spaces) is rejected as an invalid profile in the **API** dialog instead of raising an unhandled exception.
