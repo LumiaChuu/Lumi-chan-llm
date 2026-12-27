@@ -48,6 +48,23 @@ class CloudApiConfigTest {
     }
 
     @Test
+    fun malformedEndpointUrlsFailWithIllegalArgumentNotUriSyntaxException() {
+        listOf(
+            "https://exa mple.com/v1",
+            "https://example.com/v1 beta",
+            "https://[::1/v1",
+            "https:// ",
+        ).forEach { endpoint ->
+            assertThrows("endpoint=$endpoint", IllegalArgumentException::class.java) {
+                CloudApiConfig(CloudApiProvider.CUSTOM, endpoint, "model", "secret").validate()
+            }
+            assertThrows("endpoint=$endpoint", IllegalArgumentException::class.java) {
+                CloudApiConfig(CloudApiProvider.CUSTOM, endpoint, "model", "secret").chatCompletionsUrl()
+            }
+        }
+    }
+
+    @Test
     fun rejectsInsecureOrIncompleteProfiles() {
         assertThrows(IllegalArgumentException::class.java) {
             CloudApiConfig(CloudApiProvider.CUSTOM, "http://example.com/v1", "model", "secret").validate()

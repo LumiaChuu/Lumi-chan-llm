@@ -29,7 +29,14 @@ data class CloudApiConfig(
         require(!normalized.contains('?') && !normalized.contains('#')) {
             "Endpoint tidak boleh berisi query atau fragment."
         }
-        val endpoint = java.net.URI(normalized)
+        // java.net.URI throws the checked URISyntaxException (not an
+        // IllegalArgumentException) for input such as embedded spaces. Callers
+        // report validation failures through IllegalArgumentException, so map it.
+        val endpoint = try {
+            java.net.URI(normalized)
+        } catch (error: java.net.URISyntaxException) {
+            throw IllegalArgumentException("Endpoint bukan URL yang valid.", error)
+        }
         require(endpoint.scheme.equals("https", ignoreCase = true) &&
             !endpoint.host.isNullOrBlank() && endpoint.userInfo == null) {
             "Endpoint HTTPS harus memiliki host yang valid dan tidak boleh menyertakan kredensial."

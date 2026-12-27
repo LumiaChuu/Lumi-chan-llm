@@ -72,6 +72,37 @@ class CloudSseParserTest {
     }
 
     @Test
+    fun bareJsonErrorBodyReturnsError() {
+        assertEquals(
+            CloudSseEvent.Error("Invalid model"),
+            CloudSseParser.parseLine("""{"error":{"message":"Invalid model","code":400}}"""),
+        )
+        assertEquals(
+            CloudSseEvent.Error("Quota exceeded"),
+            CloudSseParser.parseLine("""  {"error":"Quota exceeded"}  """),
+        )
+    }
+
+    @Test
+    fun bareJsonNonStreamedCompletionReturnsContent() {
+        val body = """{"choices":[{"message":{"role":"assistant","content":"Halo Lumi"}}]}"""
+        assertEquals(CloudSseEvent.Content("Halo Lumi"), CloudSseParser.parseLine(body))
+    }
+
+    @Test
+    fun fullMessageIsOnlyAcceptedForBareJsonNotForDataLines() {
+        val body = """{"choices":[{"message":{"content":"x"}}]}"""
+        assertEquals(CloudSseEvent.Ignore, CloudSseParser.parseLine("data: $body"))
+    }
+
+    @Test
+    fun bareNonJsonOrPartialLinesAreIgnored() {
+        listOf("event: ping", "{", "}", "  ", "[1,2]", """{"choices":""", "plain text").forEach {
+            assertEquals("line=$it", CloudSseEvent.Ignore, CloudSseParser.parseLine(it))
+        }
+    }
+
+    @Test
     fun parseDeltaWithoutContentReturnsIgnore() {
         val data = """data: {"choices":[{"delta":{}}]}"""
         assertEquals(CloudSseEvent.Ignore, CloudSseParser.parseLine(data))

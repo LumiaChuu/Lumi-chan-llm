@@ -79,6 +79,30 @@ class CloudLlmEngineHttpTest {
     }
 
     @Test
+    fun httpOkWithPlainJsonErrorBodyFailsInsteadOfReturningEmptyReply() = runBlocking {
+        withServer { server ->
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "application/json")
+                    .setBody("""{"error":{"message":"model not available"}}"""),
+            )
+            val error = runCatching { engine(server).generate("prompt", 32).toList() }.exceptionOrNull()
+            assertNotNull("Expected plain JSON error to surface", error)
+            assertTrue(requireNotNull(error).message.orEmpty().contains("model not available"))
+        }
+    }
+
+    @Test
+    fun httpOkWithNonStreamedCompletionBodyReturnsItsContent() = runBlocking {
+        withServer { server ->
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "application/json")
+                    .setBody("""{"choices":[{"message":{"role":"assistant","content":"Halo"}}]}"""),
+            )
+            assertEquals(listOf("Halo"), engine(server).generate("prompt", 32).toList())
+        }
+    }
+
+    @Test
     fun permanentHttpErrorsAreNotRetriedAndDoNotExposeResponseBody() = runBlocking {
         listOf(400, 401, 403, 404, 408, 500).forEach { status ->
             withServer { server ->
