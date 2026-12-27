@@ -156,10 +156,12 @@ class CloudLlmEngineHttpTest {
     @Test
     fun cancellationDisconnectsAnActiveRequest() = runBlocking {
         withServer { server ->
-            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            // Send headers immediately, then hold the SSE body open so cancellation
+            // exercises disconnecting a request blocked while reading its response.
+            server.enqueue(sseResponse(SSE_HELLO).setBodyDelay(5, TimeUnit.SECONDS))
             val cloudEngine = engine(server)
             val job = launch { runCatching { cloudEngine.generate("prompt", 32).toList() } }
-            assertNotNull("request did not reach mock server", server.takeRequest(2, TimeUnit.SECONDS))
+            assertNotNull("request did not reach mock server", server.takeRequest(5, TimeUnit.SECONDS))
             cloudEngine.cancelGeneration()
             withTimeout(3_000) { job.join() }
             assertTrue(job.isCompleted)
