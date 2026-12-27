@@ -31,6 +31,8 @@ OpenRouter model IDs use the `publisher/model` form. For example, NVIDIA Nemotro
 - Each cloud request is stateless: it sends the current system prompt, a bounded recent transcript (up to 6 messages / 2,400 chars, escaped as untrusted data), up to 4 approved memories (up to 1,000 chars), and the latest user message.
 - HTTP errors surface only the status code, not the response body (which may echo request metadata).
 - Streaming responses are filtered through the same reasoning-marker filter as local responses.
+- If a provider or proxy answers HTTP 200 with a plain single-line JSON body instead of an event stream, an `error` object is reported as a failure and a complete non-streamed `choices[0].message.content` is shown as the reply, rather than producing a silent empty reply. Multi-line (pretty-printed) JSON bodies are not parsed and still end as an empty reply.
+- A malformed endpoint (for example one containing spaces) is rejected as an invalid profile in the **API** dialog instead of raising an unhandled exception.
 - Switching from local to cloud keeps the visible transcript; switching back to local reloads the local model and rehydrates the recent transcript into the first prompt.
 - "Hapus API" deletes the stored credentials and returns to local mode.
 

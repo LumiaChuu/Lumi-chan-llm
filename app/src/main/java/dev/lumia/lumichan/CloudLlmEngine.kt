@@ -35,7 +35,7 @@ internal object CloudSseParser {
     private const val MAX_JSON_DEPTH = 32
 
     fun parseLine(line: String): CloudSseEvent {
-        if (!line.startsWith("data:")) return CloudSseEvent.Ignore
+        if (!line.startsWith("data:")) return parseBareJsonLine(line)
         val raw = line.removePrefix("data:")
         val data = if (raw.startsWith(" ")) raw.substring(1).trim() else raw.trim()
         if (data.isEmpty()) return CloudSseEvent.Ignore
@@ -43,7 +43,24 @@ internal object CloudSseParser {
 
         val root = runCatching { MiniJsonParser(data).parse() }.getOrNull() as? Map<*, *>
             ?: return CloudSseEvent.Ignore
+        return interpret(root, allowFullMessage = false)
+    }
 
+    /**
+     * Some providers and proxies answer HTTP 200 with a plain single-line JSON
+     * body instead of an event stream: either an error object or a complete,
+     * non-streamed chat completion. Without this the app would silently show an
+     * empty reply. Pretty-printed or non-JSON lines are still ignored.
+     */
+    private fun parseBareJsonLine(line: String): CloudSseEvent {
+        val trimmed = line.trim()
+        if (!trimmed.startsWith("{")) return CloudSseEvent.Ignore
+        val root = runCatching { MiniJsonParser(trimmed).parse() }.getOrNull() as? Map<*, *>
+            ?: return CloudSseEvent.Ignore
+        return interpret(root, allowFullMessage = true)
+    }
+
+    private fun interpret(root: Map<*, *>, allowFullMessage: Boolean): CloudSseEvent {
         val errorValue = root["error"]
         when (errorValue) {
             is String -> if (errorValue.isNotBlank()) return CloudSseEvent.Error(errorValue)
@@ -56,8 +73,10 @@ internal object CloudSseParser {
 
         val choices = root["choices"] as? List<*> ?: return CloudSseEvent.Ignore
         val firstChoice = choices.firstOrNull() as? Map<*, *> ?: return CloudSseEvent.Ignore
-        val delta = firstChoice["delta"] as? Map<*, *> ?: return CloudSseEvent.Ignore
-        val content = delta["content"] as? String ?: return CloudSseEvent.Ignore
+        val payload = (firstChoice["delta"] as? Map<*, *>)
+            ?: (if (allowFullMessage) firstChoice["message"] as? Map<*, *> else null)
+            ?: return CloudSseEvent.Ignore
+        val content = payload["content"] as? String ?: return CloudSseEvent.Ignore
         return if (content.isNotEmpty()) CloudSseEvent.Content(content) else CloudSseEvent.Ignore
     }
 

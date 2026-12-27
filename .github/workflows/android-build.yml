@@ -13,10 +13,10 @@ on:
         type: boolean
         default: false
       release_tag:
-        description: "New release tag (for example v0.8.0)"
+        description: "New release tag; must be unused and match versionName in app/build.gradle.kts (for example v0.8.1)"
         required: false
         type: string
-        default: "v0.8.0"
+        default: "v0.8.1"
 
 permissions:
   contents: read
@@ -360,10 +360,10 @@ jobs:
           echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
           {
             echo "### GitHub Release candidate"
-            echo "- Tag: `$RELEASE_TAG`"
-            echo "- Commit: `$GITHUB_SHA`"
-            echo "- APK size: `$SIZE_BYTES` bytes"
-            echo "- SHA-256: `$SHA256`"
+            echo "- Tag: \`$RELEASE_TAG\`"
+            echo "- Commit: \`$GITHUB_SHA\`"
+            echo "- APK size: \`$SIZE_BYTES\` bytes"
+            echo "- SHA-256: \`$SHA256\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create GitHub Release and upload APK assets
@@ -405,6 +405,6 @@ jobs:
           {
             echo "### GitHub Release delivery"
             echo "- Status: **SUCCESS** — APK downloaded from the published Release and SHA-256 verified."
-            echo "- Release tag: `$RELEASE_TAG`"
-            echo "- SHA-256: `$EXPECTED_SHA256`"
+            echo "- Release tag: \`$RELEASE_TAG\`"
+            echo "- SHA-256: \`$EXPECTED_SHA256\`"
           } >> "$GITHUB_STEP_SUMMARY"

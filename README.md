@@ -109,6 +109,16 @@ The fork's Android binding adds mobile memory/runtime optimizations plus `cancel
 - **Diagnostics:** **Pengaturan → Ekspor log diagnostik**.
 - **New chat:** `+` action clears the active transcript (and reloads the local model if loaded) only after the persisted history clear succeeds; on failure the old transcript stays visible and on disk.
 
+## Publishing a GitHub Release
+
+Releases are built and published by the **Android build** workflow, never by a plain push.
+
+1. Bump `versionCode` and `versionName` in `app/build.gradle.kts` and merge to `main`. The release tag must be `v<versionName>` (optionally with a prerelease suffix) and must not already exist; the workflow never overwrites a tag or release.
+2. In GitHub, open **Actions → Android build → Run workflow**, enable `publish_release`, and enter the tag (for example `v0.8.1`).
+3. The workflow runs the unit tests, builds the debug APK from the exact tested commit, checks that native libraries are extracted, creates the Release with `app-debug.apk`, `SHA256SUMS` and `build-info.txt`, then downloads the published APK and re-verifies its SHA-256.
+
+Pushes to `main` and manual runs without `publish_release` only upload a 7-day Actions artifact. The APK is signed with the committed public debug key so updates install over each other.
+
 ## Docs
 
 - `docs/LUMI_CHAT_HISTORY.md`
