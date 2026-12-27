@@ -184,7 +184,7 @@ class CloudLlmEngineHttpTest {
         }
     }
 
-    private fun withServer(block: (MockWebServer) -> Unit) {
+    private suspend fun withServer(block: suspend (MockWebServer) -> Unit) {
         MockWebServer().use { server ->
             server.start()
             block(server)
