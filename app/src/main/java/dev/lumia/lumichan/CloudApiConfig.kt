@@ -40,11 +40,24 @@ data class CloudApiConfig(
     override fun toString(): String =
         "CloudApiConfig(provider=$provider, baseUrl=$baseUrl, model=$model, apiKey=[REDACTED])"
 
-    fun normalized(): CloudApiConfig = copy(
-        baseUrl = baseUrl.trim().trimEnd('/'),
-        model = model.trim(),
-        apiKey = apiKey.trim(),
-    )
+    fun normalized(): CloudApiConfig {
+        val trimmedModel = model.trim()
+        // Migrate the exact malformed OpenRouter model ID observed in older
+        // saved profiles. OpenRouter uses "publisher/model", not an underscore.
+        val normalizedModel = if (
+            provider == CloudApiProvider.OPENROUTER &&
+            trimmedModel == "nvidia_nemotron-3-ultra-550b-a55b:free"
+        ) {
+            "nvidia/nemotron-3-ultra-550b-a55b:free"
+        } else {
+            trimmedModel
+        }
+        return copy(
+            baseUrl = baseUrl.trim().trimEnd('/'),
+            model = normalizedModel,
+            apiKey = apiKey.trim(),
+        )
+    }
 
     fun chatCompletionsUrl(): String {
         validate()
