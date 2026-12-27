@@ -1,0 +1,418 @@
+name: Android draft release
+
+# Manual-only delivery of the debug APK as a PRIVATE DRAFT GitHub Release.
+# It is independent of android-build.yml and does not use Actions artifacts
+# (artifact storage quota is the reason this path exists).
+#
+# - Never triggered by push, pull_request, schedule or tags.
+# - Never publishes: the release stays a draft.
+# - Never overwrites: if the release identity already exists, the run fails.
+# - GITHUB_TOKEN is read-only in every job. Release writes use a separate,
+#   short-lived GitHub App installation token that is created only after all
+#   build steps and exposed only to the Release API steps.
+# - Details: docs/testing/PHASE4H17_PRIVATE_DRAFT_RELEASE.md
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: "Full 40-character commit SHA reachable from main. Empty = current main HEAD."
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run at a time so two runs cannot race on the same release identity.
+  group: android-draft-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Validate commit
+    # The workflow file itself must come from main, never from another branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      short_sha: ${{ steps.resolve.outputs.short_sha }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Checkout main history (no submodules, no persisted credentials)
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve and validate commit
+        id: resolve
+        shell: bash
+        env:
+          INPUT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          main_head="$(git rev-parse --verify HEAD)"
+
+          if [[ -z "$INPUT_SHA" ]]; then
+            sha="$main_head"
+          else
+            if [[ ! "$INPUT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::commit_sha must be a full 40-character lowercase hex SHA or empty."
+              exit 1
+            fi
+            sha="$INPUT_SHA"
+          fi
+
+          git cat-file -e "${sha}^{commit}" || { echo "::error::Commit $sha does not exist in this repository."; exit 1; }
+          git merge-base --is-ancestor "$sha" "$main_head" || { echo "::error::Commit $sha is not reachable from main."; exit 1; }
+
+          short="${sha:0:12}"
+          tag="lumi-debug-apk-${short}"
+
+          {
+            echo "sha=$sha"
+            echo "short_sha=$short"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Draft release target"
+            echo "- Commit: \`$sha\` (reachable from main \`$main_head\`)"
+            echo "- Release identity (tag name): \`$tag\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Build and create private draft release
+    needs: prepare
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    # GITHUB_TOKEN stays read-only here. Setting contents: write on this job would
+    # hand a write-capable token to every action in it (checkout, setup-*,
+    # Gradle), even without GH_TOKEN. Release writes use a separate GitHub App
+    # installation token instead (see the "Create short-lived release App token"
+    # step). It is generated after the build and is passed only to API steps.
+    # The build and release stay in one job because the APK cannot move between
+    # jobs without an Actions artifact, which is the quota-blocked resource.
+    permissions:
+      contents: read
+    env:
+      SHA: ${{ needs.prepare.outputs.sha }}
+      SHORT_SHA: ${{ needs.prepare.outputs.short_sha }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Check release App credentials are configured
+        shell: bash
+        env:
+          HAS_CLIENT_ID: ${{ secrets.LUMI_RELEASE_APP_CLIENT_ID != '' }}
+          HAS_PRIVATE_KEY: ${{ secrets.LUMI_RELEASE_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          missing=0
+          if [[ "$HAS_CLIENT_ID" != "true" ]]; then
+            echo "::error::Repository secret LUMI_RELEASE_APP_CLIENT_ID is not set."
+            missing=1
+          fi
+          if [[ "$HAS_PRIVATE_KEY" != "true" ]]; then
+            echo "::error::Repository secret LUMI_RELEASE_APP_PRIVATE_KEY is not set."
+            missing=1
+          fi
+          if [[ "$missing" -ne 0 ]]; then
+            echo "::error::Release GitHub App credentials are missing. Nothing was built or created. See docs/testing/PHASE4H17_PRIVATE_DRAFT_RELEASE.md section 'GitHub App setup'."
+            exit 1
+          fi
+
+      - name: Initialise status file
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/delivery-status.txt"
+          : > "$RUNNER_TEMP/release-info.txt"
+
+      - name: Checkout exact validated commit and pinned submodules
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Confirm checked-out commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [[ "$actual" != "$SHA" ]]; then
+            echo "::error::Checked-out commit $actual differs from validated commit $SHA."
+            exit 1
+          fi
+
+      # Early fail-fast check with the read-only GITHUB_TOKEN. It sees published
+      # releases and tags only; drafts are visible to write-capable tokens only,
+      # so the authoritative check (with drafts) runs again right before creation.
+      - name: Refuse to reuse an existing release or tag (read-only view)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          existing="$(gh api --paginate "repos/${REPO}/releases?per_page=100" | jq -r --arg t "$TAG" '.[] | select(.tag_name == $t) | .id' | head -n 1)"
+          if [[ -n "$existing" ]]; then
+            echo "::error::A release with tag name $TAG already exists (id $existing). Not modifying it."
+            exit 1
+          fi
+          if gh api "repos/${REPO}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::Git tag $TAG already exists. Not reusing it."
+            exit 1
+          fi
+          echo "Release identity $TAG is free."
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Verify debug signing key
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEY_INFO="$(keytool -list -keystore keystore/lumi-debug.keystore -storepass android)"
+          grep -q 'CA:5E:36:6E:C9:5C:A5:1E:B1:64:97:FC:DF:22:48:FE:E6:C7:13:0E:E8:5C:EB:89:72:80:41:FA:97:DE:9B:AB' <<< "$KEY_INFO"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+
+      - name: Install Android native toolchains
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.31.6"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Run unit tests
+        run: gradle :app:testDebugUnitTest --stacktrace
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Verify native library extraction setting
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          MANIFEST_XML="$("$AAPT" dump xmltree "$APK" AndroidManifest.xml)"
+          echo "$MANIFEST_XML" | grep -i 'extractNativeLibs' || true
+
+          if ! grep -Eiq 'extractNativeLibs.*(true|0xffffffff)' <<< "$MANIFEST_XML"; then
+            echo "::error::APK manifest must set android:extractNativeLibs=true for GGML backend dlopen scanning"
+            exit 1
+          fi
+          echo "BUILD_SUCCESS=SUCCESS" >> "$RUNNER_TEMP/delivery-status.txt"
+
+      - name: Create APK and SHA-256 sidecar
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$SRC"
+          mkdir -p dist
+          APK_NAME="lumi-chan-debug-${SHORT_SHA}.apk"
+          cp "$SRC" "dist/${APK_NAME}"
+          SIZE="$(stat -c '%s' "dist/${APK_NAME}")"
+          SUM="$(sha256sum "dist/${APK_NAME}" | awk '{print $1}')"
+          (cd dist && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256" && sha256sum -c "${APK_NAME}.sha256")
+          [[ "$SIZE" -gt 0 && "$SUM" =~ ^[0-9a-f]{64}$ ]]
+          {
+            echo "apk_name=$APK_NAME"
+            echo "size=$SIZE"
+            echo "sha256=$SUM"
+          } >> "$GITHUB_OUTPUT"
+          echo "CHECKSUM_SUCCESS=SUCCESS" >> "$RUNNER_TEMP/delivery-status.txt"
+
+      # All build, setup and test steps are finished before this step. Only the
+      # Release API steps below reference the token output. The private key is
+      # passed to this one step only. Scope: this repository, contents: write.
+      # The action revokes the token in its post step when the job ends.
+      - name: Create short-lived release App token
+        id: app_token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.LUMI_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.LUMI_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      - name: Create private draft release
+        id: create
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          APK_NAME: ${{ steps.package.outputs.apk_name }}
+          APK_SIZE: ${{ steps.package.outputs.size }}
+          APK_SHA256: ${{ steps.package.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          existing="$(gh api --paginate "repos/${REPO}/releases?per_page=100" | jq -r --arg t "$TAG" '.[] | select(.tag_name == $t) | .id' | head -n 1)"
+          if [[ -n "$existing" ]]; then
+            echo "::error::Release identity $TAG appeared while building (id $existing). Not modifying it."
+            exit 1
+          fi
+
+          {
+            echo "**DEBUG build. Not a production-signed release.**"
+            echo
+            echo "- Commit: \`${SHA}\`"
+            echo "- APK: \`${APK_NAME}\`"
+            echo "- Size: \`${APK_SIZE}\` bytes"
+            echo "- SHA-256: \`${APK_SHA256}\`"
+            echo "- Signed with the public debug key committed in the repository."
+            echo "- Unit tests: passed. Native library extraction check: passed. Checksum sidecar: verified before upload."
+            echo "- Download verification: **PENDING** (updated by the workflow after the assets are downloaded back and compared)."
+            echo "- Device installation: **not verified**."
+            echo
+            echo "Draft, unpublished. Created by the Android draft release workflow (run ${GITHUB_RUN_ID})."
+          } > "$RUNNER_TEMP/release-notes.md"
+
+          response="$(gh api --method POST "repos/${REPO}/releases" \
+            -f tag_name="$TAG" \
+            -f target_commitish="$SHA" \
+            -f name="Lumi debug APK ${SHORT_SHA} (draft)" \
+            -F body=@"$RUNNER_TEMP/release-notes.md" \
+            -F draft=true \
+            -F prerelease=true)"
+
+          rid="$(jq -r '.id' <<< "$response")"
+          url="$(jq -r '.html_url' <<< "$response")"
+          is_draft="$(jq -r '.draft' <<< "$response")"
+          [[ "$rid" =~ ^[0-9]+$ && "$is_draft" == "true" ]] || { echo "::error::Release creation response is not a valid draft."; exit 1; }
+
+          echo "release_id=$rid" >> "$GITHUB_OUTPUT"
+          echo "release_url=$url" >> "$GITHUB_OUTPUT"
+          { echo "release_id=$rid"; echo "release_url=$url"; } >> "$RUNNER_TEMP/release-info.txt"
+          echo "DRAFT_RELEASE_CREATED=SUCCESS" >> "$RUNNER_TEMP/delivery-status.txt"
+
+      - name: Upload APK and checksum as draft release assets
+        id: upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          RELEASE_ID: ${{ steps.create.outputs.release_id }}
+          APK_NAME: ${{ steps.package.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          upload_asset() {
+            local file="$1" out
+            out="$(gh api --method POST "https://uploads.github.com/repos/${REPO}/releases/${RELEASE_ID}/assets?name=$(basename "$file")" \
+              -H "Content-Type: application/octet-stream" --input "$file")"
+            local state size id
+            state="$(jq -r '.state' <<< "$out")"
+            size="$(jq -r '.size' <<< "$out")"
+            id="$(jq -r '.id' <<< "$out")"
+            local expected
+            expected="$(stat -c '%s' "$file")"
+            if [[ "$state" != "uploaded" || "$size" != "$expected" || ! "$id" =~ ^[0-9]+$ ]]; then
+              echo "::error::Upload response for $(basename "$file") is not a verified upload (state=$state size=$size expected=$expected)."
+              return 1
+            fi
+            echo "$id"
+          }
+          apk_id="$(upload_asset "dist/${APK_NAME}")"
+          sum_id="$(upload_asset "dist/${APK_NAME}.sha256")"
+          echo "apk_asset_id=$apk_id" >> "$GITHUB_OUTPUT"
+          echo "sum_asset_id=$sum_id" >> "$GITHUB_OUTPUT"
+          echo "ASSET_UPLOAD_SUCCESS=SUCCESS" >> "$RUNNER_TEMP/delivery-status.txt"
+
+      - name: Download assets back and verify size and SHA-256
+        id: verify_download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          APK_NAME: ${{ steps.package.outputs.apk_name }}
+          APK_SIZE: ${{ steps.package.outputs.size }}
+          APK_SHA256: ${{ steps.package.outputs.sha256 }}
+          APK_ASSET_ID: ${{ steps.upload.outputs.apk_asset_id }}
+          SUM_ASSET_ID: ${{ steps.upload.outputs.sum_asset_id }}
+        run: |
+          set -euo pipefail
+          rm -rf downloaded && mkdir downloaded
+          gh api -H "Accept: application/octet-stream" "repos/${REPO}/releases/assets/${APK_ASSET_ID}" > "downloaded/${APK_NAME}"
+          gh api -H "Accept: application/octet-stream" "repos/${REPO}/releases/assets/${SUM_ASSET_ID}" > "downloaded/${APK_NAME}.sha256"
+
+          test -s "downloaded/${APK_NAME}"
+          test -s "downloaded/${APK_NAME}.sha256"
+
+          got_size="$(stat -c '%s' "downloaded/${APK_NAME}")"
+          got_sha="$(sha256sum "downloaded/${APK_NAME}" | awk '{print $1}')"
+          listed_sha="$(awk '{print $1}' "downloaded/${APK_NAME}.sha256")"
+
+          if [[ "$got_size" != "$APK_SIZE" || "$got_sha" != "$APK_SHA256" ]]; then
+            echo "::error::Downloaded APK differs from build output (size $got_size vs $APK_SIZE, sha $got_sha vs $APK_SHA256)."
+            exit 1
+          fi
+          echo "ASSET_DOWNLOAD_SUCCESS=SUCCESS" >> "$RUNNER_TEMP/delivery-status.txt"
+
+          if [[ "$listed_sha" != "$APK_SHA256" ]]; then
+            echo "::error::Downloaded checksum sidecar does not match the build SHA-256."
+            exit 1
+          fi
+          (cd downloaded && sha256sum -c "${APK_NAME}.sha256")
+          echo "DOWNLOAD_CHECKSUM_SUCCESS=SUCCESS" >> "$RUNNER_TEMP/delivery-status.txt"
+
+      - name: Record verification in draft release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          RELEASE_ID: ${{ steps.create.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          sed 's/^- Download verification: \*\*PENDING\*\*.*/- Download verification: **SUCCESS** (both assets downloaded back; size and SHA-256 match the build)./' \
+            "$RUNNER_TEMP/release-notes.md" > "$RUNNER_TEMP/release-notes-final.md"
+          gh api --method PATCH "repos/${REPO}/releases/${RELEASE_ID}" \
+            -F body=@"$RUNNER_TEMP/release-notes-final.md" \
+            -F draft=true >/dev/null
+
+      - name: Final delivery status
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          required="BUILD_SUCCESS CHECKSUM_SUCCESS DRAFT_RELEASE_CREATED ASSET_UPLOAD_SUCCESS ASSET_DOWNLOAD_SUCCESS DOWNLOAD_CHECKSUM_SUCCESS"
+          fail=0
+          {
+            echo "### Private draft release delivery"
+            echo "- Commit: \`${SHA}\`"
+            echo "- Release identity: \`${TAG}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for k in $required; do
+            v="$(grep -E "^${k}=" "$RUNNER_TEMP/delivery-status.txt" 2>/dev/null | tail -n 1 | cut -d= -f2)"
+            if [[ "$v" == "SUCCESS" ]]; then
+              echo "- ${k}: SUCCESS" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- ${k}: ${v:-MISSING}" >> "$GITHUB_STEP_SUMMARY"
+              fail=1
+            fi
+          done
+          if grep -qE '^release_url=' "$RUNNER_TEMP/release-info.txt" 2>/dev/null; then
+            url="$(grep -E '^release_url=' "$RUNNER_TEMP/release-info.txt" | cut -d= -f2-)"
+            echo "- Draft release (exists, not deleted or published by this workflow): ${url}" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- Draft release: none created" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [[ "$fail" -ne 0 ]]; then
+            echo "::error title=Draft release delivery incomplete::One or more required statuses are not SUCCESS. See the summary. An incomplete draft release, if any, was left untouched for a human to review."
+            exit 1
+          fi
+          echo "- Result: **SUCCESS** (device installation not verified)" >> "$GITHUB_STEP_SUMMARY"
