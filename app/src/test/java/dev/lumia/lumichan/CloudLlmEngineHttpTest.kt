@@ -1,6 +1,7 @@
 package dev.lumia.lumichan
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -160,7 +161,7 @@ class CloudLlmEngineHttpTest {
             // exercises disconnecting a request blocked while reading its response.
             server.enqueue(sseResponse(SSE_HELLO).setBodyDelay(5, TimeUnit.SECONDS))
             val cloudEngine = engine(server)
-            val job = launch { runCatching { cloudEngine.generate("prompt", 32).toList() } }
+            val job = launch(Dispatchers.Default) { runCatching { cloudEngine.generate("prompt", 32).toList() } }
             assertNotNull("request did not reach mock server", server.takeRequest(5, TimeUnit.SECONDS))
             cloudEngine.cancelGeneration()
             withTimeout(3_000) { job.join() }
