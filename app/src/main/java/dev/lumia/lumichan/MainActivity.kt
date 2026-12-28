@@ -93,6 +93,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -285,6 +286,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var avatarOpen by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var settingsOpen by remember { mutableStateOf(false) }
+    var backupOpen by remember { mutableStateOf(false) }
     var modelsOpen by remember { mutableStateOf(false) }
     var memoriesOpen by remember { mutableStateOf(false) }
     var remindersOpen by remember { mutableStateOf(false) }
@@ -331,6 +333,21 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
         if (uri != null) viewModel.exportDiagnostics(uri)
+    }
+
+    // The password only lives here between the dialog and the system file picker's result.
+    var pendingBackupPassword by remember { mutableStateOf<CharArray?>(null) }
+    val backupExporter = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val password = pendingBackupPassword
+        pendingBackupPassword = null
+        if (uri != null && password != null) viewModel.exportBackup(uri, password) else password?.fill('\u0000')
+    }
+    val backupImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val password = pendingBackupPassword
+        pendingBackupPassword = null
+        if (uri != null && password != null) viewModel.importBackup(uri, password) else password?.fill('\u0000')
     }
 
     val canInteract = !state.isBusy && !state.isGenerating
@@ -922,7 +939,25 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             state = state,
             onSave = { prompt -> viewModel.saveSystemPrompt(prompt) },
             onExportLog = { logExporter.launch("lumi-debug.log") },
+            onOpenBackup = { backupOpen = true },
             onDismiss = { settingsOpen = false },
+        )
+    }
+
+    if (backupOpen) {
+        BackupDialog(
+            busy = state.isBusy || state.isGenerating,
+            onExport = { password ->
+                pendingBackupPassword = password
+                backupOpen = false
+                backupExporter.launch("lumi-backup.lumibak")
+            },
+            onRestore = { password ->
+                pendingBackupPassword = password
+                backupOpen = false
+                backupImporter.launch(arrayOf("*/*"))
+            },
+            onDismiss = { backupOpen = false },
         )
     }
 
@@ -1167,10 +1202,103 @@ private fun MemoriesDialog(
 }
 
 @Composable
+private fun BackupDialog(
+    busy: Boolean,
+    onExport: (CharArray) -> Unit,
+    onRestore: (CharArray) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var confirmRestore by remember { mutableStateOf(false) }
+    val longEnough = password.length >= LumiBackupCrypto.MIN_PASSWORD_LENGTH
+    val matches = password == confirm
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = Pink,
+        unfocusedBorderColor = LumiBorder,
+        cursorColor = AccentDeep,
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = TextDark,
+        textContentColor = TextDark,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Cadangan data Lumi 💾", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Berisi memori, profil hubungan, pengingat, dan kepribadian Lumi. Riwayat chat dan kunci API tidak ikut. " +
+                        "Berkas dienkripsi dengan kata sandimu; kata sandi tidak bisa dipulihkan kalau lupa.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Kata sandi (min. ${LumiBackupCrypto.MIN_PASSWORD_LENGTH} karakter)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = fieldColors,
+                )
+                OutlinedTextField(
+                    value = confirm,
+                    onValueChange = { confirm = it },
+                    label = { Text("Ulangi kata sandi (untuk menyimpan)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = fieldColors,
+                )
+                if (password.isNotEmpty() && !longEnough) {
+                    Text("Kata sandi terlalu pendek.", color = AccentDeep, fontSize = 11.sp)
+                } else if (confirm.isNotEmpty() && !matches) {
+                    Text("Kata sandi belum sama.", color = AccentDeep, fontSize = 11.sp)
+                }
+                TextButton(
+                    enabled = !busy && longEnough && matches,
+                    onClick = { onExport(password.toCharArray()) },
+                ) { Text("Simpan cadangan…", color = AccentDeep) }
+                if (confirmRestore) {
+                    Text(
+                        "Pemulihan digabung dengan data sekarang: memori yang lebih baru menang, tidak ada yang dihapus, " +
+                            "tetapi pengaturan kepribadian diganti isi cadangan. Lanjutkan?",
+                        color = Muted,
+                        fontSize = 11.sp,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(
+                            enabled = !busy && longEnough,
+                            onClick = { onRestore(password.toCharArray()) },
+                        ) { Text("Ya, pilih berkas", color = AccentDeep) }
+                        TextButton(onClick = { confirmRestore = false }) { Text("Batal", color = Muted) }
+                    }
+                } else {
+                    TextButton(
+                        enabled = !busy && longEnough,
+                        onClick = { confirmRestore = true },
+                    ) { Text("Pulihkan dari cadangan…", color = AccentDeep) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup", color = AccentDeep) } },
+    )
+}
+
+@Composable
 private fun SettingsDialog(
     state: ChatUiState,
     onSave: (String) -> Unit,
     onExportLog: () -> Unit,
+    onOpenBackup: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var draft by remember(state.systemPrompt) { mutableStateOf(state.systemPrompt) }
@@ -1219,6 +1347,13 @@ private fun SettingsDialog(
                         onDismiss()
                     },
                 ) { Text("Ekspor log diagnostik", color = AccentDeep) }
+                TextButton(
+                    enabled = !blocked,
+                    onClick = {
+                        onOpenBackup()
+                        onDismiss()
+                    },
+                ) { Text("Cadangkan & pulihkan data Lumi", color = AccentDeep) }
             }
         },
         confirmButton = {
@@ -1245,6 +1380,9 @@ private fun PersonalityDialog(
     var curiosity by remember(personality) { mutableStateOf(personality.curiosityIntensity) }
     var playfulness by remember(personality) { mutableStateOf(personality.playfulnessIntensity) }
     var focus by remember(personality) { mutableStateOf(personality.focusIntensity) }
+    var formality by remember(personality) { mutableStateOf(personality.speakingStyle.formality) }
+    var emojiLevel by remember(personality) { mutableStateOf(personality.speakingStyle.emoji) }
+    var replyLength by remember(personality) { mutableStateOf(personality.speakingStyle.length) }
     var initiativeEnabled by remember(personality) { mutableStateOf(personality.initiative.enabled) }
     var initiativeIntensity by remember(personality) { mutableStateOf(personality.initiative.intensity) }
     var frequency by remember(personality) { mutableStateOf(personality.initiative.frequency) }
@@ -1283,6 +1421,22 @@ private fun PersonalityDialog(
                 PersonalitySlider("Rasa penasaran (Curious)", curiosity) { curiosity = it }
                 PersonalitySlider("Kejahilan (Playful)", playfulness) { playfulness = it }
                 PersonalitySlider("Fokus & akurasi (Focus)", focus) { focus = it }
+                Text(
+                    "Gaya bicara",
+                    color = AccentDeep,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                StyleOptionRow("Keformalan", LumiFormality.entries, formality, { it.label }) { formality = it }
+                StyleOptionRow("Emoji", LumiEmojiLevel.entries, emojiLevel, { it.label }) { emojiLevel = it }
+                StyleOptionRow("Panjang balasan", LumiReplyLength.entries, replyLength, { it.label }) {
+                    replyLength = it
+                }
+                Text(
+                    "Saat kamu terdengar lelah atau terbebani, Lumi otomatis beralih ke mode Tenang 🌙 yang lembut dan singkat.",
+                    color = Muted,
+                    fontSize = 10.sp,
+                )
                 Text(
                     "Inisiatif Lumi",
                     color = AccentDeep,
@@ -1366,6 +1520,11 @@ private fun PersonalityDialog(
                                 quietHoursStartMinute = quietStartHour * 60,
                                 quietHoursEndMinute = quietEndHour * 60,
                             ),
+                            speakingStyle = LumiSpeakingStyle(
+                                formality = formality,
+                                emoji = emojiLevel,
+                                length = replyLength,
+                            ),
                         ),
                     )
                     onDismiss()
@@ -1376,6 +1535,31 @@ private fun PersonalityDialog(
             TextButton(onClick = onDismiss) { Text("Batal", color = Muted) }
         },
     )
+}
+
+@Composable
+private fun <T> StyleOptionRow(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, color = TextDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { option ->
+                KawaiiChip(
+                    label = if (option == selected) "${label(option)} ✓" else label(option),
+                    enabled = true,
+                    onClick = { onSelect(option) },
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1557,7 +1741,7 @@ private fun RemindersDialog(
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     Text(
-                                        formatReminderTime(reminder.triggerAtMillis),
+                                        formatReminderSchedule(reminder),
                                         color = AccentDeep,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,

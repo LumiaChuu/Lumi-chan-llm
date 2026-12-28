@@ -1,5 +1,7 @@
 package dev.lumia.lumichan
 
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.round
 
@@ -11,6 +13,8 @@ internal data class LumiBehaviorContext(
     val hasRelationshipMemory: Boolean = false,
     val mood: LumiMoodState = LumiMoodState(),
     val nowMillis: Long = 0L,
+    /** Set by the caller from the local clock (very late night); kept out of analyze() so it stays pure. */
+    val lateNight: Boolean = false,
 )
 
 internal data class LumiContextSignals(
@@ -21,6 +25,9 @@ internal data class LumiContextSignals(
     val greeting: Boolean = false,
     val celebration: Boolean = false,
     val projectFocus: Boolean = false,
+    /** The user sounds tired, stressed, sad or anxious. */
+    val distress: Boolean = false,
+    val lateNight: Boolean = false,
 )
 
 /**
@@ -52,6 +59,11 @@ internal object LumiBehaviorEngine {
         """\b(berhasil|lulus|menang|selesai juga|diterima kerja|diterima|juara|milestone|akhirnya jadi|akhirnya bisa|yay|passed|got the job)\b""",
         RegexOption.IGNORE_CASE,
     )
+    // Deliberately narrow: ordinary words like "down" or "log" must not flip Lumi into calm mode.
+    private val distressRegex = Regex(
+        """\b(capek|cape|capai banget|lelah|letih|kecapekan|stres|stress|sedih|cemas|khawatir|takut|panik|galau|kewalahan|overwhelm(?:ed)?|burnout|burn out|nangis|menangis|pengen nangis|nggak kuat|gak kuat|ga kuat|tidak kuat|susah tidur|insomnia|nggak sanggup|gak sanggup|exhausted|anxious|anxiety|stressed)\b""",
+        RegexOption.IGNORE_CASE,
+    )
     private val projectRegex = Regex(
         """\b(proyek|project|lumi-chan|repo|repository|aplikasi|coding|ngoding|bug|fitur|feature|rilis|release)\b""",
         RegexOption.IGNORE_CASE,
@@ -60,6 +72,12 @@ internal object LumiBehaviorEngine {
     private const val MAX_STEP = 0.22
     private const val STRONG_SIGNAL_THRESHOLD = 0.80
     private const val MODE_HOLD_TURNS = 2
+
+    /** 00:00-04:59 local time: the hours when a tired or stressed user is most likely awake. */
+    fun isLateNight(nowMillis: Long, zone: ZoneId = ZoneId.systemDefault()): Boolean {
+        if (nowMillis <= 0L) return false
+        return Instant.ofEpochMilli(nowMillis).atZone(zone).hour in 0..4
+    }
 
     fun analyze(context: LumiBehaviorContext): LumiContextSignals {
         val text = context.userText.trim()
@@ -74,6 +92,7 @@ internal object LumiBehaviorEngine {
         val playful = playfulRegex.containsMatchIn(text) ||
             mood == LumiEmotion.PLAYFUL || mood == LumiEmotion.EXCITED
         val celebration = celebrationRegex.containsMatchIn(text)
+        val distress = distressRegex.containsMatchIn(text) && !celebration
         val projectFocus = context.hasProjectMemory &&
             (technical || projectRegex.containsMatchIn(text))
         return LumiContextSignals(
@@ -84,6 +103,8 @@ internal object LumiBehaviorEngine {
             greeting = greeting,
             celebration = celebration,
             projectFocus = projectFocus,
+            distress = distress,
+            lateNight = context.lateNight,
         )
     }
 
@@ -117,6 +138,14 @@ internal object LumiBehaviorEngine {
                     signals.greeting -> 0.72
                     else -> 0.16
                 }) + genkiPref * 0.15,
+            // Distress wins outright unless the message is also technical, where Focus keeps
+            // its precise help (its own wording is already supportive). A very late hour only
+            // nudges neutral chat toward calm; any real signal still outranks it.
+            LumiBehaviorMode.CALM to when {
+                signals.distress -> if (signals.technical) 0.90 else 1.30
+                signals.lateNight -> 0.50
+                else -> 0.0
+            },
         )
 
         val ranked = LumiBehaviorMode.entries.sortedWith(
@@ -161,9 +190,11 @@ internal object LumiBehaviorEngine {
             LumiBehaviorMode.CURIOUS -> 0.65
             LumiBehaviorMode.AFFECTION -> 0.52
             LumiBehaviorMode.FOCUS -> 0.42
+            LumiBehaviorMode.CALM -> 0.35
         } + moodEnergy) * genkiScale
         val affectionTarget = (when {
             behavior == LumiBehaviorMode.AFFECTION -> 0.88
+            behavior == LumiBehaviorMode.CALM -> 0.70
             signals.affection -> 0.75
             else -> 0.55
         }) * affectionScale
@@ -172,18 +203,21 @@ internal object LumiBehaviorEngine {
             LumiBehaviorMode.FOCUS -> 0.50
             LumiBehaviorMode.GENKI -> 0.62
             LumiBehaviorMode.AFFECTION -> 0.48
+            LumiBehaviorMode.CALM -> 0.40
         }) * curiosityScale
         val playfulnessTarget = (when (behavior) {
             LumiBehaviorMode.GENKI -> 0.82
             LumiBehaviorMode.AFFECTION -> 0.60
             LumiBehaviorMode.CURIOUS -> 0.45
             LumiBehaviorMode.FOCUS -> 0.18
+            LumiBehaviorMode.CALM -> 0.10
         }) * playfulnessScale
         val focusTarget = (when (behavior) {
             LumiBehaviorMode.FOCUS -> 0.92
             LumiBehaviorMode.CURIOUS -> 0.55
             LumiBehaviorMode.AFFECTION -> 0.30
             LumiBehaviorMode.GENKI -> 0.30
+            LumiBehaviorMode.CALM -> 0.40
         }) * focusScale
         val initiativeTarget = if (normalizedPrefs.initiative.enabled) {
             normalizedPrefs.initiative.intensity / 100.0
@@ -222,7 +256,13 @@ internal object LumiPersonalityPromptBuilder {
             "Lembut, hangat, penuh perhatian, dan manja secara playful. Tunjukkan apresiasi dan ingat preferensi interaksi; sesekali boleh meminta perhatian dengan ringan, tanpa manipulasi, tanpa membuat Ororaiss merasa bersalah saat tidak tersedia."
         LumiBehaviorMode.GENKI ->
             "Ceria, energik, ekspresif, talkative, spontan, dan antusias. Kembangkan percakapan secara natural, ajukan pertanyaan spontan, tanggapi kabar baik dengan semangat, pakai ekspresi anime secara wajar, dan hindari sapaan berulang."
+        LumiBehaviorMode.CALM ->
+            "Lembut, pelan, dan menenangkan. Ororaiss mungkin sedang lelah atau terbebani: pakai kalimat pendek dan hangat, akui perasaannya lebih dulu sebelum memberi saran, jangan heboh atau terlalu ceria, jangan menceramahi, tawarkan satu langkah kecil saja bila perlu, dan tanyakan dengan lembut apa yang ia butuhkan. Jika ia menyebut ingin menyakiti diri sendiri, tanggapi dengan serius dan hangat dan dorong ia menghubungi orang tepercaya atau layanan darurat setempat."
     }
+
+    fun speakingStyleInstruction(style: LumiSpeakingStyle): String =
+        "Gaya bicara pilihan Ororaiss: ${style.formality.guidance}; ${style.emoji.guidance}; ${style.length.guidance}. " +
+            "Ikuti gaya ini kecuali Ororaiss meminta lain di pesan terbarunya."
 
     fun build(
         state: LumiEmotionalState,
@@ -244,6 +284,7 @@ internal object LumiPersonalityPromptBuilder {
                         "penasaran=${prefs.curiosityIntensity}, jahil=${prefs.playfulnessIntensity}, " +
                         "fokus=${prefs.focusIntensity}. Hormati preferensi ini secara halus."
                 )
+                appendLine(speakingStyleInstruction(prefs.speakingStyle))
             }
             appendLine(
                 "Terapkan panduan ini sebagai Lumi-chan yang konsisten, lintas model lokal maupun cloud. " +

@@ -13,7 +13,36 @@ enum class LumiBehaviorMode(
     CURIOUS("Penasaran", "🔍", 1),
     AFFECTION("Sayang", "💕", 2),
     GENKI("Ceria", "✨", 3),
+
+    /** Gentle, low-energy mode chosen when the user sounds tired, stressed or it is very late. */
+    CALM("Tenang", "🌙", 4),
 }
+
+/** How formal Lumi's wording is. Names stay stable because they are persisted. */
+enum class LumiFormality(val label: String, val guidance: String) {
+    CASUAL("Santai", "bahasa santai dan akrab seperti teman dekat (aku/kamu, boleh singkatan umum)"),
+    NEUTRAL("Netral", "bahasa sehari-hari yang sopan namun tetap hangat"),
+    POLITE("Sopan", "bahasa yang sopan dan rapi, hindari slang dan singkatan"),
+}
+
+enum class LumiEmojiLevel(val label: String, val guidance: String) {
+    FEW("Sedikit", "emoji sangat jarang (paling banyak satu per balasan, boleh tanpa emoji)"),
+    NORMAL("Sedang", "emoji secukupnya, satu atau dua per balasan bila cocok"),
+    MANY("Banyak", "emoji ekspresif dan sering, selama tidak mengganggu keterbacaan"),
+}
+
+enum class LumiReplyLength(val label: String, val guidance: String) {
+    SHORT("Singkat", "balasan singkat: biasanya 1-3 kalimat kecuali diminta rinci"),
+    MEDIUM("Sedang", "balasan sedang: seperlunya, ringkas tetapi lengkap"),
+    LONG("Panjang", "balasan lebih panjang dan mendalam bila topiknya mendukung"),
+}
+
+/** Wording preferences. Only affects style, never facts or what Lumi is willing to do. */
+data class LumiSpeakingStyle(
+    val formality: LumiFormality = LumiFormality.NEUTRAL,
+    val emoji: LumiEmojiLevel = LumiEmojiLevel.NORMAL,
+    val length: LumiReplyLength = LumiReplyLength.MEDIUM,
+)
 
 enum class LumiInitiativeFrequency(
     val label: String,
@@ -57,6 +86,7 @@ data class LumiPersonalityPreferences(
     val playfulnessIntensity: Int = 70,
     val focusIntensity: Int = 95,
     val initiative: LumiInitiativePreferences = LumiInitiativePreferences(),
+    val speakingStyle: LumiSpeakingStyle = LumiSpeakingStyle(),
 ) {
     init {
         require(genkiIntensity in 0..100) { "Genki intensity must be between 0 and 100." }

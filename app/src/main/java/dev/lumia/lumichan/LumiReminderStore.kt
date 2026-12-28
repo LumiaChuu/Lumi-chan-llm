@@ -13,7 +13,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
-import org.json.JSONObject
 import java.io.IOException
 
 /** App-private persistence for Lumi's scheduled reminders. */
@@ -35,26 +34,7 @@ internal class LumiReminderStore(context: Context) {
         }
         val value = raw ?: return emptyList()
         return try {
-            val array = JSONArray(value)
-            buildList {
-                for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    val id = item.optString("id")
-                    val message = item.optString("message").trim()
-                    val triggerAt = item.optLong("triggerAt", 0L)
-                    val createdAt = item.optLong("createdAt", 0L)
-                    if (id.isNotBlank() && message.isNotBlank() && triggerAt > 0L) {
-                        add(
-                            LumiReminder(
-                                id = id,
-                                message = message.take(MAX_MESSAGE_CHARS),
-                                triggerAtMillis = triggerAt,
-                                createdAtMillis = createdAt,
-                            ),
-                        )
-                    }
-                }
-            }.sortedBy { it.triggerAtMillis }
+            ReminderJson.decode(JSONArray(value))
         } catch (error: Exception) {
             throw IOException("Data pengingat Lumi tidak dapat dibaca; data lama dipertahankan.", error)
         }
@@ -62,16 +42,7 @@ internal class LumiReminderStore(context: Context) {
 
     @Synchronized
     fun saveAll(reminders: List<LumiReminder>) {
-        val array = JSONArray()
-        reminders.forEach { reminder ->
-            array.put(
-                JSONObject()
-                    .put("id", reminder.id)
-                    .put("message", reminder.message.take(MAX_MESSAGE_CHARS))
-                    .put("triggerAt", reminder.triggerAtMillis)
-                    .put("createdAt", reminder.createdAtMillis),
-            )
-        }
+        val array = ReminderJson.encode(reminders)
         check(preferences.edit().putString(KEY_REMINDERS, array.toString()).commit()) {
             "Pengingat Lumi tidak dapat disimpan."
         }
@@ -95,7 +66,6 @@ internal class LumiReminderStore(context: Context) {
     private companion object {
         const val PREFS_NAME = "lumi_reminders"
         const val KEY_REMINDERS = "reminders_v1"
-        const val MAX_MESSAGE_CHARS = 240
     }
 }
 
@@ -103,6 +73,10 @@ internal class LumiReminderStore(context: Context) {
 internal object LumiReminderScheduler {
     const val EXTRA_ID = "dev.lumia.lumichan.extra.REMINDER_ID"
     const val EXTRA_MESSAGE = "dev.lumia.lumichan.extra.REMINDER_MESSAGE"
+    const val EXTRA_SNOOZES = "dev.lumia.lumichan.extra.REMINDER_SNOOZES"
+    const val ACTION_SNOOZE = "dev.lumia.lumichan.action.REMINDER_SNOOZE"
+    const val ACTION_DONE = "dev.lumia.lumichan.action.REMINDER_DONE"
+    const val SNOOZE_MINUTES = 10L
     private const val ACTION_REMINDER = "dev.lumia.lumichan.action.REMINDER"
 
     fun schedule(context: Context, reminder: LumiReminder) {
@@ -174,10 +148,15 @@ internal object LumiReminderScheduler {
                 }
                 ReminderRescheduleAction.NOTIFY -> {
                     val notified = runCatching {
-                        LumiNotificationHelper.showReminder(appContext, reminder.id, reminder.message)
+                        LumiNotificationHelper.showReminder(
+                            appContext,
+                            reminder.id,
+                            reminder.message,
+                            reminder.snoozeCount,
+                        )
                     }.getOrDefault(false)
                     if (ReminderReschedulePolicy.shouldRemoveAfterNotification(notified)) {
-                        runCatching { store.remove(reminder.id) }
+                        runCatching { completeDelivered(appContext, store, reminder, now) }
                             .onFailure {
                                 LumiDiagnostics.record(
                                     appContext,
@@ -190,6 +169,50 @@ internal object LumiReminderScheduler {
             }
         }
         return store.loadAll()
+    }
+
+    /**
+     * Bookkeeping after a reminder was actually shown: a one-shot reminder is removed,
+     * a repeating one moves to its next occurrence and is re-armed.
+     */
+    fun completeDelivered(
+        context: Context,
+        store: LumiReminderStore,
+        reminder: LumiReminder,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        val next = LumiReminderRecurrence.advance(reminder, nowMillis)
+        if (next == null) {
+            store.remove(reminder.id)
+            return
+        }
+        store.add(next)
+        schedule(context, next)
+    }
+
+    /** Re-arms the same message as a new one-shot reminder [SNOOZE_MINUTES] from now. */
+    fun snooze(
+        context: Context,
+        message: String,
+        previousSnoozes: Int,
+        nowMillis: Long = System.currentTimeMillis(),
+    ): LumiReminder {
+        val snoozed = LumiReminder(
+            id = java.util.UUID.randomUUID().toString(),
+            message = message,
+            triggerAtMillis = nowMillis + SNOOZE_MINUTES * 60_000L,
+            createdAtMillis = nowMillis,
+            snoozeCount = (previousSnoozes + 1).coerceAtMost(99),
+        )
+        val store = LumiReminderStore(context)
+        store.add(snoozed)
+        try {
+            schedule(context, snoozed)
+        } catch (error: Exception) {
+            runCatching { store.remove(snoozed.id) }
+            throw error
+        }
+        return snoozed
     }
 
     private fun pendingIntent(
@@ -230,7 +253,7 @@ internal object LumiNotificationHelper {
         }.getOrDefault(true)
     }
 
-    fun showReminder(context: Context, id: String, message: String): Boolean {
+    fun showReminder(context: Context, id: String, message: String, snoozeCount: Int = 0): Boolean {
         val appContext = context.applicationContext
         ensureChannel(
             appContext,
@@ -259,10 +282,50 @@ internal object LumiNotificationHelper {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
+            .addAction(
+                0,
+                "Tunda ${LumiReminderScheduler.SNOOZE_MINUTES} mnt",
+                actionIntent(appContext, id, body, snoozeCount, LumiReminderScheduler.ACTION_SNOOZE),
+            )
+            .addAction(
+                0,
+                "Selesai",
+                actionIntent(appContext, id, body, snoozeCount, LumiReminderScheduler.ACTION_DONE),
+            )
             .build()
         return runCatching {
             NotificationManagerCompat.from(appContext).notify(id.hashCode() and 0x7fffffff, notification)
         }.isSuccess
+    }
+
+    fun cancelReminderNotification(context: Context, id: String) {
+        runCatching {
+            NotificationManagerCompat.from(context.applicationContext)
+                .cancel(id.hashCode() and 0x7fffffff)
+        }
+    }
+
+    private fun actionIntent(
+        context: Context,
+        id: String,
+        message: String,
+        snoozeCount: Int,
+        action: String,
+    ): PendingIntent {
+        val intent = Intent(context, LumiReminderReceiver::class.java).apply {
+            this.action = action
+            putExtra(LumiReminderScheduler.EXTRA_ID, id)
+            putExtra(LumiReminderScheduler.EXTRA_MESSAGE, message)
+            putExtra(LumiReminderScheduler.EXTRA_SNOOZES, snoozeCount)
+        }
+        // Distinct request codes per action, otherwise Snooze and Done would share one PendingIntent.
+        val requestCode = (id.hashCode() * 31 + action.hashCode()) and 0x7fffffff
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
 
     /** Posts one proactive Lumi initiative. Never called for reminders, which use their own channel. */
