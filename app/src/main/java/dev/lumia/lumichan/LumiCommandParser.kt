@@ -1,5 +1,6 @@
 package dev.lumia.lumichan
 
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -7,16 +8,36 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/** How a reminder repeats after it fires. */
+enum class ReminderRepeat {
+    NONE,
+    DAILY,
+    WEEKLY,
+    ;
+
+    companion object {
+        /** Unknown or missing stored values fall back to a plain one-shot reminder. */
+        fun fromStorage(raw: String?): ReminderRepeat = entries.firstOrNull { it.name == raw } ?: NONE
+    }
+}
+
 data class LumiReminder(
     val id: String,
     val message: String,
     val triggerAtMillis: Long,
     val createdAtMillis: Long,
+    val repeat: ReminderRepeat = ReminderRepeat.NONE,
+    /** How many times the user postponed this occurrence from its notification. */
+    val snoozeCount: Int = 0,
 )
 
 /** Commands Lumi can execute safely on the device without an LLM call. */
 sealed interface LumiCommand {
-    data class Reminder(val triggerAtMillis: Long, val message: String) : LumiCommand
+    data class Reminder(
+        val triggerAtMillis: Long,
+        val message: String,
+        val repeat: ReminderRepeat = ReminderRepeat.NONE,
+    ) : LumiCommand
     data class ReminderClarification(val question: String) : LumiCommand
     data class SetAlarm(val triggerAtMillis: Long, val label: String?) : LumiCommand
     data class SetTimer(val durationSeconds: Int, val label: String?) : LumiCommand
@@ -38,6 +59,33 @@ internal fun formatReminderTime(
     Instant.ofEpochMilli(epochMillis).atZone(zone).toString()
 }
 
+private val indonesianDayNames = mapOf(
+    DayOfWeek.MONDAY to "Senin",
+    DayOfWeek.TUESDAY to "Selasa",
+    DayOfWeek.WEDNESDAY to "Rabu",
+    DayOfWeek.THURSDAY to "Kamis",
+    DayOfWeek.FRIDAY to "Jumat",
+    DayOfWeek.SATURDAY to "Sabtu",
+    DayOfWeek.SUNDAY to "Minggu",
+)
+
+/** Human-readable schedule: a date for one-shot reminders, a repeat rule otherwise. */
+internal fun formatReminderSchedule(
+    reminder: LumiReminder,
+    zone: ZoneId = ZoneId.systemDefault(),
+): String {
+    if (reminder.repeat == ReminderRepeat.NONE) return formatReminderTime(reminder.triggerAtMillis, zone)
+    val local = Instant.ofEpochMilli(reminder.triggerAtMillis).atZone(zone)
+    val clock = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT).format(local)
+    val next = formatReminderTime(reminder.triggerAtMillis, zone)
+    return when (reminder.repeat) {
+        ReminderRepeat.DAILY -> "Setiap hari pukul $clock (berikutnya $next)"
+        ReminderRepeat.WEEKLY ->
+            "Setiap ${indonesianDayNames.getValue(local.dayOfWeek)} pukul $clock (berikutnya $next)"
+        ReminderRepeat.NONE -> next
+    }
+}
+
 /**
  * Deterministic Indonesian/English parser for reminders and useful Android
  * utilities. Unknown or conversational phrases return null so Lumi answers
@@ -48,7 +96,57 @@ internal object LumiCommandParser {
     private const val MAX_RELATIVE_MILLIS = 365L * DAY_MILLIS
     private const val DEFAULT_REMINDER = "Pengingat dari Lumi"
 
-    private data class TimeMatch(val triggerAtMillis: Long, val range: IntRange)
+    private data class TimeMatch(
+        val triggerAtMillis: Long,
+        val range: IntRange,
+        val isRelative: Boolean = false,
+    )
+
+    private data class RepeatMatch(
+        val repeat: ReminderRepeat,
+        val dayOfWeek: DayOfWeek?,
+        val range: IntRange,
+        /** Text that stays in place of the repeat phrase, e.g. "malam" for "setiap malam". */
+        val replacement: String = "",
+    )
+
+    private val dayNameLookup = mapOf(
+        "senin" to DayOfWeek.MONDAY, "monday" to DayOfWeek.MONDAY,
+        "selasa" to DayOfWeek.TUESDAY, "tuesday" to DayOfWeek.TUESDAY,
+        "rabu" to DayOfWeek.WEDNESDAY, "wednesday" to DayOfWeek.WEDNESDAY,
+        "kamis" to DayOfWeek.THURSDAY, "thursday" to DayOfWeek.THURSDAY,
+        "jumat" to DayOfWeek.FRIDAY, "jum'at" to DayOfWeek.FRIDAY, "friday" to DayOfWeek.FRIDAY,
+        "sabtu" to DayOfWeek.SATURDAY, "saturday" to DayOfWeek.SATURDAY,
+        "ahad" to DayOfWeek.SUNDAY, "sunday" to DayOfWeek.SUNDAY,
+    )
+    // "minggu" alone is ambiguous (week vs Sunday), so only "hari minggu" means Sunday.
+    private val sundayRepeatRegex = Regex(
+        """\b(?:setiap|tiap)\s+hari\s+minggu\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val weekdayRepeatRegex = Regex(
+        """\b(?:setiap|tiap|every)\s+(?:hari\s+)?(senin|selasa|rabu|kamis|jumat|jum'at|sabtu|ahad|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val weeklyRepeatRegex = Regex(
+        """\b(?:setiap|tiap)\s+minggu\b|\bevery\s+week\b|\bweekly\b|\bmingguan\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    // "setiap malam jam 9" is rewritten to "jam 9 malam" so the normal clock parser applies.
+    private val dailyPeriodRepeatRegex = Regex(
+        """\b(?:setiap|tiap)\s+(pagi|siang|sore|malam)\s*(?:jam|pukul)\s*(\d{1,2})(?:[:.](\d{2}))?""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val dailyRepeatRegex = Regex(
+        """\b(?:setiap|tiap)\s+hari\b|\bevery\s*day\b|\bdaily\b|\bharian\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    // "setiap 2 jam" and similar interval repeats are not supported; refuse instead of
+    // silently turning them into a single reminder.
+    private val unsupportedIntervalRegex = Regex(
+        """\b(?:setiap|tiap|every)\s+\d+""",
+        RegexOption.IGNORE_CASE,
+    )
     private data class DurationMatch(val durationMillis: Long, val range: IntRange)
 
     private data class AbsolutePattern(
@@ -201,13 +299,83 @@ internal object LumiCommandParser {
         if (remainder.isEmpty()) {
             return LumiCommand.ReminderClarification(reminderClarification())
         }
-        val time = parseTime(remainder, nowMillis, zone, allowBareHour = false)
+        if (unsupportedIntervalRegex.containsMatchIn(remainder)) {
+            return LumiCommand.ReminderClarification(repeatClarification())
+        }
+        val repeatMatch = findRepeat(remainder)
+        val workText = if (repeatMatch != null) {
+            remainder.replaceRange(repeatMatch.range, repeatMatch.replacement)
+        } else {
+            remainder
+        }
+        val time = parseTime(workText, nowMillis, zone, allowBareHour = false)
             ?: return LumiCommand.ReminderClarification(reminderClarification())
-        val message = remainingText(remainder, time.range).ifBlank { DEFAULT_REMINDER }
+        val message = remainingText(workText, time.range).ifBlank { DEFAULT_REMINDER }
+        if (repeatMatch == null) {
+            return LumiCommand.Reminder(
+                triggerAtMillis = time.triggerAtMillis,
+                message = message.take(MAX_MESSAGE_LENGTH),
+            )
+        }
+        // A repeating reminder needs a clock time ("jam 7"), not "10 menit lagi".
+        if (time.isRelative) return LumiCommand.ReminderClarification(repeatClarification())
+        val trigger = if (repeatMatch.dayOfWeek != null) {
+            alignToWeekday(time.triggerAtMillis, nowMillis, zone, repeatMatch.dayOfWeek)
+        } else {
+            time.triggerAtMillis
+        }
         return LumiCommand.Reminder(
-            triggerAtMillis = time.triggerAtMillis,
+            triggerAtMillis = trigger,
             message = message.take(MAX_MESSAGE_LENGTH),
+            repeat = repeatMatch.repeat,
         )
+    }
+
+    private fun findRepeat(text: String): RepeatMatch? {
+        sundayRepeatRegex.find(text)?.let {
+            return RepeatMatch(ReminderRepeat.WEEKLY, DayOfWeek.SUNDAY, it.range)
+        }
+        weekdayRepeatRegex.find(text)?.let {
+            val day = dayNameLookup[it.groupValues[1].lowercase(Locale.ROOT)] ?: return@let
+            return RepeatMatch(ReminderRepeat.WEEKLY, day, it.range)
+        }
+        weeklyRepeatRegex.find(text)?.let {
+            return RepeatMatch(ReminderRepeat.WEEKLY, null, it.range)
+        }
+        dailyPeriodRepeatRegex.find(text)?.let {
+            val minutes = it.groupValues[3].takeIf { value -> value.isNotBlank() }
+                ?.let { value -> ":$value" }
+                .orEmpty()
+            return RepeatMatch(
+                ReminderRepeat.DAILY,
+                null,
+                it.range,
+                replacement = "jam ${it.groupValues[2]}$minutes ${it.groupValues[1]}",
+            )
+        }
+        dailyRepeatRegex.find(text)?.let {
+            return RepeatMatch(ReminderRepeat.DAILY, null, it.range)
+        }
+        return null
+    }
+
+    /** First moment on [day] that has the same wall-clock time as [triggerAtMillis] and is after now. */
+    private fun alignToWeekday(
+        triggerAtMillis: Long,
+        nowMillis: Long,
+        zone: ZoneId,
+        day: DayOfWeek,
+    ): Long {
+        val time = Instant.ofEpochMilli(triggerAtMillis).atZone(zone).toLocalTime()
+        var date = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+        for (offset in 0..7) {
+            if (date.dayOfWeek == day) {
+                val candidate = ZonedDateTime.of(date, time, zone).toInstant().toEpochMilli()
+                if (candidate > nowMillis) return candidate
+            }
+            date = date.plusDays(1)
+        }
+        return triggerAtMillis
     }
 
     private fun parseAlarm(text: String, nowMillis: Long, zone: ZoneId): LumiCommand? {
@@ -331,7 +499,7 @@ internal object LumiCommandParser {
         }
 
         parseRelative(text)?.let { relative ->
-            return TimeMatch(nowMillis + relative.durationMillis, relative.range)
+            return TimeMatch(nowMillis + relative.durationMillis, relative.range, isRelative = true)
         }
 
         if (allowBareHour) {
@@ -451,6 +619,11 @@ internal object LumiCommandParser {
 
     private fun reminderClarification(): String =
         "Kapan aku harus mengingatkanmu? Contoh: \"ingatkan aku 10 menit lagi untuk minum obat\" atau \"ingatkan aku besok jam 7 pagi untuk bangun\"."
+
+    private fun repeatClarification(): String =
+        "Aku bisa mengulang pengingat setiap hari, setiap minggu, atau di hari tertentu, dengan jam yang jelas. " +
+            "Contoh: \"ingatkan aku setiap hari jam 7 pagi untuk minum vitamin\" atau " +
+            "\"ingatkan aku setiap senin jam 8 untuk rapat\"."
 
     private const val MAX_MESSAGE_LENGTH = 240
 }

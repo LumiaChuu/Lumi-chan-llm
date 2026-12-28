@@ -11,11 +11,23 @@ class LumiReminderReceiver : BroadcastReceiver() {
         val message = intent.getStringExtra(LumiReminderScheduler.EXTRA_MESSAGE)
             ?.takeIf { it.isNotBlank() }
             ?: "Pengingat dari Lumi"
+        when (intent.action) {
+            LumiReminderScheduler.ACTION_SNOOZE -> {
+                handleSnooze(context, id, message, intent.getIntExtra(LumiReminderScheduler.EXTRA_SNOOZES, 0))
+                return
+            }
+            LumiReminderScheduler.ACTION_DONE -> {
+                LumiNotificationHelper.cancelReminderNotification(context, id)
+                return
+            }
+        }
+        val stored = runCatching { LumiReminderStore(context).loadAll().firstOrNull { it.id == id } }
+            .getOrNull()
         // Do not consume a reminder until Android confirms that the notification
         // was posted. If notification permission is revoked, keep the persisted
         // reminder so rescheduleAll() can retry when the app next re-arms alarms.
         val posted = runCatching {
-            LumiNotificationHelper.showReminder(context, id, message)
+            LumiNotificationHelper.showReminder(context, id, message, stored?.snoozeCount ?: 0)
         }.getOrElse { error ->
             LumiDiagnostics.record(
                 context.applicationContext,
@@ -32,15 +44,32 @@ class LumiReminderReceiver : BroadcastReceiver() {
             return
         }
 
-        runCatching { LumiReminderStore(context).remove(id) }
-            .onFailure {
-                LumiDiagnostics.record(
-                    context.applicationContext,
-                    "Posted reminder could not be removed from storage",
-                    error = it,
-                )
+        runCatching {
+            val store = LumiReminderStore(context)
+            if (stored != null) {
+                // One-shot reminders are removed; repeating ones move to their next occurrence.
+                LumiReminderScheduler.completeDelivered(context.applicationContext, store, stored)
+            } else {
+                store.remove(id)
             }
+        }.onFailure {
+            LumiDiagnostics.record(
+                context.applicationContext,
+                "Posted reminder could not be advanced or removed",
+                error = it,
+            )
+        }
         scheduleReminderFollowUp(context, message)
+    }
+
+    private fun handleSnooze(context: Context, id: String, message: String, previousSnoozes: Int) {
+        val appContext = context.applicationContext
+        // Replace the shown notification only if the new alarm really exists.
+        runCatching { LumiReminderScheduler.snooze(appContext, message, previousSnoozes) }
+            .onSuccess { LumiNotificationHelper.cancelReminderNotification(appContext, id) }
+            .onFailure {
+                LumiDiagnostics.record(appContext, "Reminder snooze failed; notification kept", error = it)
+            }
     }
 
     private fun scheduleReminderFollowUp(context: Context, message: String) {

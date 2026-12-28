@@ -1557,7 +1557,7 @@ private fun RemindersDialog(
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     Text(
-                                        formatReminderTime(reminder.triggerAtMillis),
+                                        formatReminderSchedule(reminder),
                                         color = AccentDeep,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,

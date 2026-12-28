@@ -611,6 +611,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     message = command.message,
                     triggerAtMillis = command.triggerAtMillis,
                     createdAtMillis = now,
+                    repeat = command.repeat,
                 )
                 // Move reminder storage + scheduling off main thread
                 viewModelScope.launch(Dispatchers.IO) {
@@ -623,8 +624,12 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                             throw scheduleError
                         }
                         LumiDiagnostics.record(appContext, "Reminder scheduled")
-                        val whenText = formatReminderTime(reminder.triggerAtMillis)
-                        val replyMsg = "Siap! Aku akan mengingatkanmu pada $whenText tentang \"${reminder.message}\". Jangan lupa ya~ 💕"
+                        val whenText = formatReminderSchedule(reminder)
+                        val replyMsg = if (reminder.repeat == ReminderRepeat.NONE) {
+                            "Siap! Aku akan mengingatkanmu pada $whenText tentang \"${reminder.message}\". Jangan lupa ya~ 💕"
+                        } else {
+                            "Siap! Aku akan mengingatkanmu: $whenText tentang \"${reminder.message}\". Kalau mau dihentikan, hapus lewat daftar Pengingat ya~ 💕"
+                        }
                         val statusMsg = "Pengingat Lumi disimpan · $whenText"
                         _uiState.update { state ->
                             state.copy(
