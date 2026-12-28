@@ -334,6 +334,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     savedMemories.any { it.category == LumiMemoryCategory.RELATIONSHIP.key },
                 mood = nextMood,
                 nowMillis = now,
+                lateNight = LumiBehaviorEngine.isLateNight(now),
             ),
             prefs = snapshot.personality,
         )

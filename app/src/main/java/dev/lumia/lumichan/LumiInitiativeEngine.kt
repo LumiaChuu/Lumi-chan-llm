@@ -288,7 +288,8 @@ internal object LumiInitiativeEngine {
     ): String {
         val zdt = Instant.ofEpochMilli(scheduledAtMillis).atZone(zone)
         val period = greetingPeriod(zdt.hour)
-        val focusStyle = behavior == LumiBehaviorMode.FOCUS
+        // Calm mode shares Focus's quieter wording: no exclamations or playful emoji.
+        val focusStyle = behavior == LumiBehaviorMode.FOCUS || behavior == LumiBehaviorMode.CALM
         return when (kind) {
             LumiInitiativeKind.MILESTONE_CELEBRATION -> {
                 val achievement = reference ?: "pencapaianmu"

@@ -1245,6 +1245,9 @@ private fun PersonalityDialog(
     var curiosity by remember(personality) { mutableStateOf(personality.curiosityIntensity) }
     var playfulness by remember(personality) { mutableStateOf(personality.playfulnessIntensity) }
     var focus by remember(personality) { mutableStateOf(personality.focusIntensity) }
+    var formality by remember(personality) { mutableStateOf(personality.speakingStyle.formality) }
+    var emojiLevel by remember(personality) { mutableStateOf(personality.speakingStyle.emoji) }
+    var replyLength by remember(personality) { mutableStateOf(personality.speakingStyle.length) }
     var initiativeEnabled by remember(personality) { mutableStateOf(personality.initiative.enabled) }
     var initiativeIntensity by remember(personality) { mutableStateOf(personality.initiative.intensity) }
     var frequency by remember(personality) { mutableStateOf(personality.initiative.frequency) }
@@ -1283,6 +1286,22 @@ private fun PersonalityDialog(
                 PersonalitySlider("Rasa penasaran (Curious)", curiosity) { curiosity = it }
                 PersonalitySlider("Kejahilan (Playful)", playfulness) { playfulness = it }
                 PersonalitySlider("Fokus & akurasi (Focus)", focus) { focus = it }
+                Text(
+                    "Gaya bicara",
+                    color = AccentDeep,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                StyleOptionRow("Keformalan", LumiFormality.entries, formality, { it.label }) { formality = it }
+                StyleOptionRow("Emoji", LumiEmojiLevel.entries, emojiLevel, { it.label }) { emojiLevel = it }
+                StyleOptionRow("Panjang balasan", LumiReplyLength.entries, replyLength, { it.label }) {
+                    replyLength = it
+                }
+                Text(
+                    "Saat kamu terdengar lelah atau terbebani, Lumi otomatis beralih ke mode Tenang 🌙 yang lembut dan singkat.",
+                    color = Muted,
+                    fontSize = 10.sp,
+                )
                 Text(
                     "Inisiatif Lumi",
                     color = AccentDeep,
@@ -1366,6 +1385,11 @@ private fun PersonalityDialog(
                                 quietHoursStartMinute = quietStartHour * 60,
                                 quietHoursEndMinute = quietEndHour * 60,
                             ),
+                            speakingStyle = LumiSpeakingStyle(
+                                formality = formality,
+                                emoji = emojiLevel,
+                                length = replyLength,
+                            ),
                         ),
                     )
                     onDismiss()
@@ -1376,6 +1400,31 @@ private fun PersonalityDialog(
             TextButton(onClick = onDismiss) { Text("Batal", color = Muted) }
         },
     )
+}
+
+@Composable
+private fun <T> StyleOptionRow(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, color = TextDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { option ->
+                KawaiiChip(
+                    label = if (option == selected) "${label(option)} ✓" else label(option),
+                    enabled = true,
+                    onClick = { onSelect(option) },
+                )
+            }
+        }
+    }
 }
 
 @Composable
