@@ -341,6 +341,9 @@ internal class CloudLlmEngine(
         require(maxTokens > 0) { "maxTokens must be greater than zero." }
 
         val requestCancelled = AtomicBoolean(false)
+        // The connection this request opened. The shared activeConnection slot may already belong to a
+        // newer concurrent request by the time this one closes, so cleanup must only touch its own.
+        val ownConnection = java.util.concurrent.atomic.AtomicReference<HttpURLConnection?>(null)
         synchronized(connectionLock) {
             activeCancelFlag = requestCancelled
         }
@@ -392,6 +395,7 @@ internal class CloudLlmEngine(
                                 throw CancellationException("Cloud request cancelled")
                             }
                             activeConnection = connection
+                            ownConnection.set(connection)
                         }
 
                         connection.outputStream.use { it.write(payloadBytes) }
@@ -492,8 +496,8 @@ internal class CloudLlmEngine(
                 if (activeCancelFlag === requestCancelled) {
                     activeCancelFlag = null
                 }
-                connToDisconnect = activeConnection
-                activeConnection = null
+                connToDisconnect = ownConnection.get()
+                if (activeConnection === connToDisconnect) activeConnection = null
             }
             worker.cancel()
             disconnectAsync(connToDisconnect)
