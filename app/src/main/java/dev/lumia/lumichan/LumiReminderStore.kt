@@ -264,6 +264,8 @@ internal object LumiNotificationHelper {
         )
         if (!canPostNotifications(appContext)) return false
         val body = message.trim().ifBlank { "Pengingat dari Lumi" }.take(240)
+        val nudge = LumiReminderNudge.suffix(snoozeCount)
+        val bigText = if (nudge == null) body else "$body\n\n$nudge"
         val openIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -277,7 +279,7 @@ internal object LumiNotificationHelper {
             .setSmallIcon(R.drawable.ic_stat_lumi)
             .setContentTitle("Lumi-chan ♡ Pengingat")
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)

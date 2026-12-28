@@ -47,6 +47,8 @@ sealed interface LumiCommand {
     data class SendSms(val number: String, val body: String) : LumiCommand
     data class Dial(val number: String) : LumiCommand
     data class OpenSettings(val target: String) : LumiCommand
+    data class Note(val text: String) : LumiCommand
+    data object DailySummary : LumiCommand
 }
 
 internal fun formatReminderTime(
@@ -284,7 +286,9 @@ internal object LumiCommandParser {
     ): LumiCommand? {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return null
-        return parseReminder(trimmed, nowMillis, zone)
+        return parseNote(trimmed)
+            ?: parseSummary(trimmed)
+            ?: parseReminder(trimmed, nowMillis, zone)
             ?: parseAlarm(trimmed, nowMillis, zone)
             ?: parseTimer(trimmed, nowMillis)
             ?: parseSms(trimmed)
@@ -292,6 +296,20 @@ internal object LumiCommandParser {
             ?: parseSearch(trimmed)
             ?: parseOpen(trimmed)
     }
+
+    private val noteRegex = Regex("""^(?:catatan|catat)\s*[:：]\s*(.+)$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val summaryRegex = Regex(
+        """^(?:tolong\s+)?(?:ringkasan|rangkuman|agenda)\s+(?:hari\s+ini|pagi)\s*[.!?]*$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun parseNote(text: String): LumiCommand? {
+        val body = noteRegex.find(text)?.groupValues?.get(1) ?: return null
+        return NoteJson.clean(body)?.let { LumiCommand.Note(it) }
+    }
+
+    private fun parseSummary(text: String): LumiCommand? =
+        if (summaryRegex.matches(text)) LumiCommand.DailySummary else null
 
     private fun parseReminder(text: String, nowMillis: Long, zone: ZoneId): LumiCommand? {
         val intro = reminderIntro.find(text)?.takeIf { it.range.first == 0 } ?: return null

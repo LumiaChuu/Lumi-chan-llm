@@ -77,6 +77,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.receiveAsFlow
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -160,9 +161,27 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightStatusBars = true
             isAppearanceLightNavigationBars = true
         }
+        handleShareIntent(intent)
         setContent { LumiTheme { LumiChatScreen() } }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    /** Text shared from another app becomes a note; the intent is consumed so rotation does not re-save it. */
+    private fun handleShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("text/") != true) return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+        intent.action = null
+        if (!text.isNullOrBlank()) sharedTextChannel.trySend(text.take(NoteJson.MAX_TEXT_CHARS * 2))
+    }
 }
+
+/** A channel (not a shared flow) so text shared before the screen starts collecting is kept until consumed. */
+private val sharedTextChannel = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.BUFFERED)
 
 @Composable
 private fun LumiTheme(content: @Composable () -> Unit) {
@@ -286,6 +305,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var avatarOpen by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var settingsOpen by remember { mutableStateOf(false) }
+    var notesOpen by remember { mutableStateOf(false) }
     var backupOpen by remember { mutableStateOf(false) }
     var modelsOpen by remember { mutableStateOf(false) }
     var memoriesOpen by remember { mutableStateOf(false) }
@@ -348,6 +368,13 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         val password = pendingBackupPassword
         pendingBackupPassword = null
         if (uri != null && password != null) viewModel.importBackup(uri, password) else password?.fill('\u0000')
+    }
+
+    LaunchedEffect(Unit) {
+        sharedTextChannel.receiveAsFlow().collect { text ->
+            viewModel.addSharedNote(text)
+            notesOpen = true
+        }
     }
 
     val canInteract = !state.isBusy && !state.isGenerating
@@ -493,6 +520,11 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                             notificationsGranted = hasNotificationPermission(context)
                             remindersOpen = true
                         },
+                    )
+                    KawaiiChip(
+                        "Catatan ${state.notes.size}",
+                        enabled = !state.isGenerating,
+                        onClick = { notesOpen = true },
                     )
                     KawaiiChip("API", enabled = canInteract, onClick = { cloudApiOpen = true })
                     KawaiiChip("Avatar", enabled = !state.isGenerating, onClick = { avatarOpen = true })
@@ -934,6 +966,14 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         )
     }
 
+    if (notesOpen) {
+        NotesDialog(
+            notes = state.notes,
+            onDelete = viewModel::deleteNote,
+            onDismiss = { notesOpen = false },
+        )
+    }
+
     if (settingsOpen) {
         SettingsDialog(
             state = state,
@@ -1199,6 +1239,60 @@ private fun MemoriesDialog(
             },
         )
     }
+}
+
+@Composable
+private fun NotesDialog(
+    notes: List<LumiNote>,
+    onDelete: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = TextDark,
+        textContentColor = TextDark,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Catatan Lumi 📝", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Tulis \"Catatan: ...\" di chat, atau bagikan teks dari aplikasi lain ke Lumi-chan lewat menu Bagikan.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                )
+                if (notes.isEmpty()) {
+                    Text("Belum ada catatan.", color = Muted, fontSize = 13.sp)
+                }
+                notes.forEach { note ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF1F6)),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, LumiBorder),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(note.text, fontSize = 13.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    formatReminderTime(note.createdAtMillis) + if (note.shared) " · dibagikan" else "",
+                                    color = Muted,
+                                    fontSize = 10.sp,
+                                )
+                                TextButton(onClick = { onDelete(note.id) }) { Text("Hapus", color = AccentDeep) }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup", color = AccentDeep) } },
+    )
 }
 
 @Composable

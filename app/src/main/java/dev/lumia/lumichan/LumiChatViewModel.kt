@@ -66,6 +66,7 @@ data class ChatUiState(
     val personality: LumiPersonalityPreferences = LumiPersonalityPreferences(),
     val behaviorState: LumiEmotionalState = LumiEmotionalState(),
     val reminders: List<LumiReminder> = emptyList(),
+    val notes: List<LumiNote> = emptyList(),
     val cloudConfigured: Boolean = false,
     val cloudApiSaving: Boolean = false,
     val cloudApiError: String? = null,
@@ -238,6 +239,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private val chatHistoryStore = LumiChatHistoryStore(appContext)
     private val cloudApiKeyStore = CloudApiKeyStore(appContext)
     private val reminderStore = LumiReminderStore(appContext)
+    private val noteStore = LumiNoteStore(appContext)
     private val androidAssistant = LumiAndroidAssistant(appContext)
     private val personalityStore = LumiPersonalityStore(appContext)
     private val initiativeStore = LumiInitiativeStore(appContext)
@@ -264,6 +266,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             status = if (runtime == null) "Roh Lumi belum bisa bangun · periksa logcat" else "Menyiapkan runtime…",
             statusIsError = runtime == null,
             isBusy = runtime != null,
+            notes = runCatching { noteStore.loadAll() }.getOrDefault(emptyList()),
         )
     )
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
@@ -600,6 +603,52 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { saveChatHistory() }
     }
 
+    private suspend fun finishLocalReply(prompt: String, reply: String, status: String) {
+        _uiState.update { state ->
+            state.copy(
+                messages = state.messages +
+                    ChatMessage(UUID.randomUUID().toString(), prompt, fromUser = true) +
+                    ChatMessage(UUID.randomUUID().toString(), reply, fromUser = false),
+                status = status,
+                statusIsError = false,
+                isBusy = false,
+            )
+        }
+        saveChatHistory()
+    }
+
+    /** Saves text shared into Lumi from another app (Android share sheet). */
+    fun addSharedNote(rawText: String) {
+        val text = NoteJson.clean(rawText) ?: return
+        viewModelScope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    noteStore.add(LumiNote(UUID.randomUUID().toString(), text, System.currentTimeMillis(), shared = true))
+                }
+                _uiState.update { it.copy(notes = updated, status = "Catatan dari berbagi disimpan 📝", statusIsError = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Shared note save failed", error = e)
+                _uiState.update { it.copy(status = "Gagal menyimpan catatan yang dibagikan", statusIsError = true) }
+            }
+        }
+    }
+
+    fun deleteNote(id: String) {
+        viewModelScope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) { noteStore.remove(id) }
+                _uiState.update { it.copy(notes = updated, status = "Catatan dihapus", statusIsError = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Note delete failed", error = e)
+                _uiState.update { it.copy(status = "Gagal menghapus catatan", statusIsError = true) }
+            }
+        }
+    }
+
     private fun handleCommand(prompt: String, command: LumiCommand) {
         val now = System.currentTimeMillis()
         // Commands mutate multiple stores and the visible transcript. Mark busy
@@ -664,6 +713,35 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     } finally {
                         _uiState.update { it.copy(isBusy = false) }
                     }
+                }
+            }
+            is LumiCommand.Note -> {
+                viewModelScope.launch {
+                    val reply = try {
+                        val updated = withContext(Dispatchers.IO) {
+                            noteStore.add(LumiNote(UUID.randomUUID().toString(), command.text, now))
+                        }
+                        _uiState.update { it.copy(notes = updated) }
+                        "Sudah kucatat ya~ 📝 (${updated.size} catatan tersimpan)"
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        LumiDiagnostics.record(appContext, "Note save failed", error = e)
+                        "Yabai, catatannya belum berhasil disimpan. Coba lagi sebentar, ya~ 🥺"
+                    }
+                    finishLocalReply(prompt, reply, "Lumi mencatat")
+                }
+            }
+            LumiCommand.DailySummary -> {
+                viewModelScope.launch {
+                    val snapshot = _uiState.value
+                    val reminders = runCatching { withContext(Dispatchers.IO) { reminderStore.loadAll() } }
+                        .getOrDefault(snapshot.reminders)
+                    finishLocalReply(
+                        prompt,
+                        LumiDailySummary.build(reminders, snapshot.notes.size, now),
+                        "Ringkasan hari ini",
+                    )
                 }
             }
             is LumiCommand.ReminderClarification -> {
