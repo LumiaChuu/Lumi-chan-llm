@@ -1762,6 +1762,147 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** Writes an encrypted backup (memories, relationship, reminders, personality) to [destination]. */
+    fun exportBackup(destination: Uri, password: CharArray) {
+        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        _uiState.update { it.copy(isBusy = true) }
+        viewModelScope.launch {
+            try {
+                val unhealthy = !memoryStorageHealthy || !relationshipStorageHealthy || !personalityPreferencesHealthy
+                if (unhealthy) {
+                    throw LumiBackupException("Sebagian data Lumi belum terbaca, jadi cadangan ditahan agar isinya tidak kurang.")
+                }
+                val snapshot = _uiState.value
+                withContext(Dispatchers.IO) {
+                    val reminders = try {
+                        reminderStore.loadAll()
+                    } catch (error: IOException) {
+                        throw LumiBackupException("Pengingat belum terbaca, jadi cadangan ditahan.", error)
+                    }
+                    val version = runCatching {
+                        appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+                    }.getOrNull() ?: "?"
+                    val plain = LumiBackupCodec.encode(
+                        LumiBackup(
+                            createdAtMillis = System.currentTimeMillis(),
+                            appVersion = version,
+                            memories = savedMemories,
+                            relationship = relationshipProfile,
+                            reminders = reminders,
+                            personality = snapshot.personality,
+                        ),
+                    )
+                    val encrypted = LumiBackupCrypto.encrypt(plain, password)
+                    val stream = appContext.contentResolver.openOutputStream(destination, "wt")
+                        ?: throw IOException("Tidak dapat menulis ke lokasi yang dipilih.")
+                    stream.use { it.write(encrypted) }
+                }
+                LumiDiagnostics.record(appContext, "Backup exported")
+                _uiState.update { it.copy(status = "Cadangan terenkripsi disimpan ♡", statusIsError = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LumiBackupException) {
+                _uiState.update { it.copy(status = e.message ?: "Cadangan gagal dibuat", statusIsError = true) }
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Backup export failed", error = e)
+                _uiState.update {
+                    it.copy(status = "Gagal membuat cadangan: ${e.message ?: e.javaClass.simpleName}", statusIsError = true)
+                }
+            } finally {
+                password.fill('\u0000')
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    /**
+     * Restores a backup by merging it into current data (newer memories win, nothing is deleted).
+     * Personality preferences from the backup replace the current ones.
+     */
+    fun importBackup(source: Uri, password: CharArray) {
+        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        _uiState.update { it.copy(isBusy = true) }
+        viewModelScope.launch {
+            try {
+                val unhealthy = !memoryStorageHealthy || !relationshipStorageHealthy || !personalityPreferencesHealthy
+                if (unhealthy) {
+                    throw LumiBackupException("Sebagian data Lumi belum terbaca, jadi pemulihan ditahan agar data lama tidak tertimpa.")
+                }
+                val result = withContext(Dispatchers.IO) {
+                    val bytes = appContext.contentResolver.openInputStream(source)?.use { input ->
+                        input.readNBytesBounded(LumiBackupCrypto.MAX_BACKUP_BYTES)
+                    } ?: throw IOException("Tidak dapat membuka berkas cadangan.")
+                    val backup = LumiBackupCodec.decode(LumiBackupCrypto.decrypt(bytes, password))
+                    val currentReminders = try {
+                        reminderStore.loadAll()
+                    } catch (error: IOException) {
+                        throw LumiBackupException("Pengingat belum terbaca, jadi pemulihan ditahan.", error)
+                    }
+                    val now = System.currentTimeMillis()
+                    val memories = LumiBackupMerge.memories(savedMemories, backup.memories)
+                    val relationship = LumiBackupMerge.relationship(relationshipProfile, backup.relationship)
+                    val reminders = LumiBackupMerge.reminders(currentReminders, backup.reminders, now)
+                    val personality = backup.personality.normalized()
+                    memoryStore.save(memories)
+                    relationshipStore.save(relationship)
+                    reminderStore.saveAll(reminders)
+                    personalityStore.savePreferences(personality)
+                    val added = reminders.filter { merged -> currentReminders.none { it.id == merged.id } }
+                    RestoreResult(memories, relationship, reminders, personality, added, backup.memories.size)
+                }
+                savedMemories = result.memories
+                relationshipProfile = result.relationship
+                result.addedReminders.forEach { LumiReminderScheduler.schedule(appContext, it) }
+                _uiState.update {
+                    it.copy(
+                        memories = result.memories,
+                        reminders = result.reminders,
+                        personality = result.personality,
+                        status = "Cadangan dipulihkan: ${result.backupMemoryCount} memori dibaca, " +
+                            "${result.addedReminders.size} pengingat ditambahkan ♡",
+                        statusIsError = false,
+                    )
+                }
+                updateInitiativeSnapshotFromMemories()
+                refreshInitiativeFromState()
+                LumiDiagnostics.record(appContext, "Backup restored")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LumiBackupException) {
+                _uiState.update { it.copy(status = e.message ?: "Cadangan gagal dipulihkan", statusIsError = true) }
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Backup restore failed", error = e)
+                _uiState.update {
+                    it.copy(status = "Gagal memulihkan cadangan: ${e.message ?: e.javaClass.simpleName}", statusIsError = true)
+                }
+            } finally {
+                password.fill('\u0000')
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    private class RestoreResult(
+        val memories: List<LumiMemory>,
+        val relationship: RelationshipProfile,
+        val reminders: List<LumiReminder>,
+        val personality: LumiPersonalityPreferences,
+        val addedReminders: List<LumiReminder>,
+        val backupMemoryCount: Int,
+    )
+
+    private fun java.io.InputStream.readNBytesBounded(limit: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        while (true) {
+            val read = read(buffer)
+            if (read < 0) break
+            out.write(buffer, 0, read)
+            if (out.size() > limit) throw LumiBackupException("File terlalu besar untuk berkas cadangan Lumi.")
+        }
+        return out.toByteArray()
+    }
+
     /**
      * Starts a fresh conversation. Because the native runtime cannot clear its
      * own context, a loaded model is reloaded (fast for small models, honest for
