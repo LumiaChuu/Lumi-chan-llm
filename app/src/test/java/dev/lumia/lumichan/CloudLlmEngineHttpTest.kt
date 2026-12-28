@@ -288,8 +288,9 @@ class CloudLlmEngineHttpTest {
             val cloudEngine = engine(server)
             val first = async { cloudEngine.generate("first", 32).toList() }
             val second = async { cloudEngine.generate("second", 32).toList() }
-            assertEquals(listOf("Halo"), withTimeout(4_000) { first.await() })
-            assertEquals(listOf("Halo"), withTimeout(4_000) { second.await() })
+            // Generous: this only guards against a deadlock, and shared CI runners can stall for seconds.
+            assertEquals(listOf("Halo"), withTimeout(15_000) { first.await() })
+            assertEquals(listOf("Halo"), withTimeout(15_000) { second.await() })
             val requests = listOf(
                 requireNotNull(server.takeRequest(1, TimeUnit.SECONDS)),
                 requireNotNull(server.takeRequest(1, TimeUnit.SECONDS)),
