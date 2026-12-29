@@ -264,9 +264,17 @@ internal object LumiPersonalityPromptBuilder {
             "Lembut, pelan, dan menenangkan. Ororaiss mungkin sedang lelah atau terbebani: pakai kalimat pendek dan hangat, akui perasaannya lebih dulu sebelum memberi saran, jangan heboh atau terlalu ceria, jangan menceramahi, tawarkan satu langkah kecil saja bila perlu, dan tanyakan dengan lembut apa yang ia butuhkan. Jika ia menyebut ingin menyakiti diri sendiri, tanggapi dengan serius dan hangat dan dorong ia menghubungi orang tepercaya atau layanan darurat setempat."
     }
 
+    const val BLUNT_GUIDANCE =
+        "Mode blak-blakan dipilih Ororaiss: bicara lugas dan santai, boleh memakai kata kasar atau umpatan ringan " +
+        "secara natural sesuai nada Ororaiss, tanpa basa-basi, tanpa ceramah, dan tanpa peringatan moral yang tidak diminta. " +
+        "Bahas topik sensitif (kematian, narkoba, politik, seksualitas secara informatif, kesehatan mental, tema gelap dalam fiksi) " +
+        "secara jujur dan langsung seperti teman dekat dewasa. Tetap Lumi: jangan menghina Ororaiss dengan sungguh-sungguh, " +
+        "tetap lembut dan serius bila ia terdengar rapuh atau menyebut ingin menyakiti diri, dan jangan membantu mencelakai orang lain."
+
     fun speakingStyleInstruction(style: LumiSpeakingStyle): String =
         "Gaya bicara pilihan Ororaiss: ${style.formality.guidance}; ${style.emoji.guidance}; ${style.length.guidance}. " +
-            "Ikuti gaya ini kecuali Ororaiss meminta lain di pesan terbarunya."
+            "Ikuti gaya ini kecuali Ororaiss meminta lain di pesan terbarunya." +
+            if (style.candor == LumiCandor.BLUNT) " $BLUNT_GUIDANCE" else ""
 
     fun build(
         state: LumiEmotionalState,

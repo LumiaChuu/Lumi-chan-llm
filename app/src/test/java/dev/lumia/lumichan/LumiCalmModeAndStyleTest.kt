@@ -208,4 +208,24 @@ class LumiCalmModeAndStyleTest {
         assertEquals(LumiEmojiLevel.MANY, decoded.speakingStyle.emoji)
         assertEquals(LumiReplyLength.MEDIUM, decoded.speakingStyle.length)
     }
+
+    @Test
+    fun bluntCandorAddsGuidanceAndKeepsCareClauseAndStandardDoesNot() {
+        val standard = LumiPersonalityPromptBuilder.speakingStyleInstruction(LumiSpeakingStyle())
+        assertTrue(!standard.contains("blak-blakan"))
+        val blunt = LumiPersonalityPromptBuilder.speakingStyleInstruction(LumiSpeakingStyle(candor = LumiCandor.BLUNT))
+        assertTrue(blunt.contains("blak-blakan"))
+        assertTrue(blunt.contains("menyakiti diri"))
+        assertTrue(blunt.contains("kata kasar"))
+    }
+
+    @Test
+    fun candorSurvivesJsonRoundTripAndOldDataDefaultsToStandard() {
+        val prefs = LumiPersonalityPreferences(speakingStyle = LumiSpeakingStyle(candor = LumiCandor.BLUNT))
+        val decoded = LumiPersonalityJson.decodePreferences(LumiPersonalityJson.encodePreferences(prefs))
+        assertEquals(LumiCandor.BLUNT, decoded.speakingStyle.candor)
+        val old = LumiPersonalityJson.encodePreferences(prefs)
+        old.getJSONObject("style").remove("candor")
+        assertEquals(LumiCandor.STANDARD, LumiPersonalityJson.decodePreferences(old).speakingStyle.candor)
+    }
 }

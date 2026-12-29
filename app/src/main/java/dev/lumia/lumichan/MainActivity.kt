@@ -1502,6 +1502,7 @@ private fun PersonalityDialog(
     var formality by remember(personality) { mutableStateOf(personality.speakingStyle.formality) }
     var emojiLevel by remember(personality) { mutableStateOf(personality.speakingStyle.emoji) }
     var replyLength by remember(personality) { mutableStateOf(personality.speakingStyle.length) }
+    var candor by remember(personality) { mutableStateOf(personality.speakingStyle.candor) }
     var initiativeEnabled by remember(personality) { mutableStateOf(personality.initiative.enabled) }
     var initiativeIntensity by remember(personality) { mutableStateOf(personality.initiative.intensity) }
     var frequency by remember(personality) { mutableStateOf(personality.initiative.frequency) }
@@ -1550,6 +1551,15 @@ private fun PersonalityDialog(
                 StyleOptionRow("Emoji", LumiEmojiLevel.entries, emojiLevel, { it.label }) { emojiLevel = it }
                 StyleOptionRow("Panjang balasan", LumiReplyLength.entries, replyLength, { it.label }) {
                     replyLength = it
+                }
+                StyleOptionRow("Keterusterangan", LumiCandor.entries, candor, { it.label }) { candor = it }
+                if (candor == LumiCandor.BLUNT) {
+                    Text(
+                        "Blak-blakan: Lumi bicara lugas, boleh kasar, tanpa ceramah, dan membahas topik sensitif secara langsung. " +
+                            "Ia tetap peduli dan serius kalau kamu terdengar rapuh. Penolakan dari model cloud tidak bisa diubah di sini.",
+                        color = Muted,
+                        fontSize = 11.sp,
+                    )
                 }
                 Text(
                     "Saat kamu terdengar lelah atau terbebani, Lumi otomatis beralih ke mode Tenang 🌙 yang lembut dan singkat.",
@@ -1643,6 +1653,7 @@ private fun PersonalityDialog(
                                 formality = formality,
                                 emoji = emojiLevel,
                                 length = replyLength,
+                                candor = candor,
                             ),
                         ),
                     )

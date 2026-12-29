@@ -115,7 +115,8 @@ internal object LumiPersonalityJson {
                 JSONObject()
                     .put("formality", normalized.speakingStyle.formality.name)
                     .put("emoji", normalized.speakingStyle.emoji.name)
-                    .put("length", normalized.speakingStyle.length.name),
+                    .put("length", normalized.speakingStyle.length.name)
+                    .put("candor", normalized.speakingStyle.candor.name),
             )
     }
 
@@ -159,6 +160,8 @@ internal object LumiPersonalityJson {
                     ?: styleDefaults.emoji,
                 length = LumiReplyLength.entries.firstOrNull { it.name == style?.optString("length") }
                     ?: styleDefaults.length,
+                candor = LumiCandor.entries.firstOrNull { it.name == style?.optString("candor") }
+                    ?: styleDefaults.candor,
             ),
         )
     }

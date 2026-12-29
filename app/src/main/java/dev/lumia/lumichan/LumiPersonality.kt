@@ -37,11 +37,18 @@ enum class LumiReplyLength(val label: String, val guidance: String) {
     LONG("Panjang", "balasan lebih panjang dan mendalam bila topiknya mendukung"),
 }
 
-/** Wording preferences. Only affects style, never facts or what Lumi is willing to do. */
+/** How plainly Lumi talks. BLUNT drops padding and lectures and allows casual rough language. */
+enum class LumiCandor(val label: String) {
+    STANDARD("Biasa"),
+    BLUNT("Blak-blakan"),
+}
+
+/** Wording preferences. Only affects style and tone, never facts or Lumi's care for the person. */
 data class LumiSpeakingStyle(
     val formality: LumiFormality = LumiFormality.NEUTRAL,
     val emoji: LumiEmojiLevel = LumiEmojiLevel.NORMAL,
     val length: LumiReplyLength = LumiReplyLength.MEDIUM,
+    val candor: LumiCandor = LumiCandor.STANDARD,
 )
 
 enum class LumiInitiativeFrequency(
