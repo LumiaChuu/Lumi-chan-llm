@@ -8,6 +8,7 @@ Cloud mode is optional and disabled until the user configures it. Local GGUF inf
 - **OpenRouter** — `https://openrouter.ai/api/v1` (default model `openai/gpt-4o-mini`)
 - **Google Gemini** — `https://generativelanguage.googleapis.com/v1beta/openai` (OpenAI-compatible endpoint)
 - **Custom API** — any HTTPS endpoint implementing `/chat/completions` with SSE streaming
+- **Server pribadi (PC)** — your own OpenAI-compatible server on the home network (for example `llama-server`). It is the only provider that may use plain `http://`, and only toward private IP literals (`10.x`, `172.16–31.x`, `192.168.x`, `100.64–127.x` such as Tailscale, `127.x`, `localhost`, IPv6 `::1`/`fc00::/7`). DNS names are rejected for http on purpose; `https://` works with any host. The API key is optional.
 
 Model IDs and base URLs are editable in the **API** dialog. Defaults can change as providers retire models; enter the current model ID supplied by the provider if a default is rejected.
 
@@ -23,7 +24,7 @@ OpenRouter model IDs use the `publisher/model` form. For example, NVIDIA Nemotro
 - API keys are never placed in UI state, logs, or diagnostics.
 - `CloudApiConfig.toString()` redacts the key.
 - The key is never displayed again after saving; leave the field blank to reuse the stored key when the provider is unchanged.
-- Endpoints must use HTTPS, have a valid host, and must not contain credentials, query strings, or fragments.
+- Endpoints must use HTTPS (except the private-server provider, see above), have a valid host, and must not contain credentials, query strings, or fragments. The app allows cleartext traffic at the platform level so that the private-server provider can work; `CloudApiConfig.validate()` is the gate that keeps every other provider on HTTPS, and redirects are disabled for http requests.
 - Saving a config with a blank key field reuses the stored key only when the provider is unchanged.
 
 ## Request behavior
@@ -46,3 +47,19 @@ Cloud mode requires the `INTERNET` permission declared in the manifest. No reque
 
 - Real API streaming with user-supplied keys for each provider is not covered by unit tests and must be verified on device.
 - Abort/stop behavior during an in-flight cloud request should be verified on device.
+
+## Running Qwen2.5-VL abliterated on your PC (Server pribadi)
+
+The model `mradermacher/Qwen2.5-VL-7B-Instruct-abliterated-GGUF` is too large for on-phone inference, so run it on a PC and let Lumi talk to it over Wi-Fi:
+
+1. Install [llama.cpp](https://github.com/ggml-org/llama.cpp) on the PC and start the server (a Q4_K_M quantisation needs about 6 GB of RAM/VRAM; pick the quantisation you can afford). For vision input, also load the matching `mmproj` file that comes with the model repository:
+
+   ```
+   llama-server -hf mradermacher/Qwen2.5-VL-7B-Instruct-abliterated-GGUF --host 0.0.0.0 --port 8080
+   ```
+
+   Add `--api-key YOUR_SECRET` if you want a key. Only expose the port to your home network, never to the internet.
+2. In Lumi open **API**, choose **Server pribadi (PC)**, set the base URL to `http://<PC-IP>:8080/v1` (find the IP with `ipconfig`/`ip addr`), keep the model ID (llama-server ignores it) and enter the key only if you set one. The phone must be on the same Wi-Fi (or the same Tailscale network).
+3. Press **Simpan & gunakan**.
+
+Notes: the Python `transformers.AutoModel.from_pretrained(...)` snippet from the model card is for PC/server Python and is not used by the app. Lumi currently sends text only, so image input is not yet used (planned with the photo feature).

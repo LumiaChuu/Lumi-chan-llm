@@ -1254,7 +1254,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             try {
-                val effectiveConfig = if (config.apiKey.isBlank()) {
+                val effectiveConfig = if (config.apiKey.isBlank() && !config.provider.apiKeyOptional) {
                     val existing = cloudConfig
                     require(existing != null && existing.provider == config.provider) {
                         "Masukkan API key untuk provider yang dipilih."

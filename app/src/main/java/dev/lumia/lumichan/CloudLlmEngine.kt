@@ -385,7 +385,11 @@ internal class CloudLlmEngine(
                             readTimeout = readTimeoutMs
                             doOutput = true
                             setFixedLengthStreamingMode(payloadBytes.size)
-                            setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+                            if (config.apiKey.isNotBlank()) {
+                                setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+                            }
+                            // Plain-http private servers must never be redirected somewhere else.
+                            if (endpointUrl.protocol.equals("http", ignoreCase = true)) instanceFollowRedirects = false
                             setRequestProperty("Content-Type", "application/json")
                             setRequestProperty("Accept", "text/event-stream")
                             setRequestProperty("Connection", "keep-alive")

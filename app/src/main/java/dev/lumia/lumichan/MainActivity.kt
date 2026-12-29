@@ -1985,7 +1985,7 @@ private fun CloudApiDialog(
                 OutlinedTextField(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
-                    label = { Text("Base URL (HTTPS)") },
+                    label = { Text(if (provider.allowsPrivateHttp) "Base URL (http:// jaringan lokal atau https://)" else "Base URL (HTTPS)") },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 1,
                     maxLines = 2,
@@ -2000,7 +2000,15 @@ private fun CloudApiDialog(
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
-                    label = { Text(if (state.cloudConfigured && provider == state.cloudProvider) "API key (kosongkan untuk memakai key tersimpan)" else "API key") },
+                    label = {
+                        Text(
+                            when {
+                                provider.apiKeyOptional -> "API key (opsional)"
+                                state.cloudConfigured && provider == state.cloudProvider -> "API key (kosongkan untuk memakai key tersimpan)"
+                                else -> "API key"
+                            },
+                        )
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
@@ -2042,7 +2050,8 @@ private fun CloudApiDialog(
                     )
                 }
                 Text(
-                    "Gemini menggunakan endpoint OpenAI-compatible Google. Custom API harus mendukung /chat/completions dan streaming SSE.",
+                    "Gemini menggunakan endpoint OpenAI-compatible Google. Custom API harus mendukung /chat/completions dan streaming SSE. " +
+                        "Server pribadi: jalankan llama-server di PC (lihat docs/LUMI_CLOUD_API.md), isi alamat IP PC-mu, dan pastikan HP satu Wi-Fi.",
                     color = Muted,
                     fontSize = 11.sp,
                 )
@@ -2080,7 +2089,8 @@ private fun CloudApiDialog(
             }
             TextButton(
                 enabled = !blocked &&
-                    (apiKey.isNotBlank() || (state.cloudConfigured && provider == state.cloudProvider)) &&
+                    (apiKey.isNotBlank() || provider.apiKeyOptional ||
+                        (state.cloudConfigured && provider == state.cloudProvider)) &&
                     model.isNotBlank() && validBaseUrl,
                 onClick = {
                     onSave(CloudApiConfig(provider, baseUrl.trim(), model.trim(), apiKey.trim()))
