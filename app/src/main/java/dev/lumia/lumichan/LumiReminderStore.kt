@@ -331,7 +331,13 @@ internal object LumiNotificationHelper {
     }
 
     /** Posts one proactive Lumi initiative. Never called for reminders, which use their own channel. */
-    fun showInitiative(context: Context, eventId: String, title: String, message: String): Boolean {
+    fun showInitiative(
+        context: Context,
+        eventId: String,
+        title: String,
+        message: String,
+        maxBodyLength: Int = 260,
+    ): Boolean {
         val appContext = context.applicationContext
         ensureChannel(
             appContext,
@@ -342,7 +348,7 @@ internal object LumiNotificationHelper {
         )
         if (!canPostNotifications(appContext)) return false
         val safeTitle = title.trim().ifBlank { "Lumi-chan ♡" }.take(80)
-        val body = message.trim().ifBlank { "Lumi menyapamu~ ♡" }.take(260)
+        val body = message.trim().ifBlank { "Lumi menyapamu~ ♡" }.take(maxBodyLength)
         val openIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
