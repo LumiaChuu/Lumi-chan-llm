@@ -1,5 +1,6 @@
 package dev.lumia.lumichan
 
+import dev.lumia.lumichan.avatar.LumiAvatarExpression
 import android.Manifest
 import android.app.AlarmManager
 import android.content.Context
@@ -259,9 +260,10 @@ private fun LumiAvatar(
     size: Dp,
     modifier: Modifier = Modifier,
     ringColor: Color = Color.White,
+    expression: LumiAvatarExpression = LumiAvatarExpression.NEUTRAL,
 ) {
     Image(
-        painter = painterResource(R.drawable.lumi_avatar),
+        painter = painterResource(faceResFor(expression)),
         contentDescription = "Avatar Lumi-chan",
         contentScale = ContentScale.Crop,
         modifier = modifier
@@ -464,7 +466,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LumiAvatar(size = 46.dp, ringColor = moodTint(state.mood))
+                    LumiAvatar(size = 46.dp, ringColor = moodTint(state.mood), expression = state.avatarState.expression)
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
@@ -674,7 +676,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        LumiAvatar(size = 36.dp, ringColor = moodTint(state.mood))
+                        LumiAvatar(size = 36.dp, ringColor = moodTint(state.mood), expression = state.avatarState.expression)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
