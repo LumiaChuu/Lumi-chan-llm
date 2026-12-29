@@ -111,6 +111,10 @@ class LumiReminderBootReceiver : BroadcastReceiver() {
                     .onFailure {
                         LumiDiagnostics.record(appContext, "Boot initiative reschedule failed", error = it)
                     }
+                runCatching { LumiMorningScheduler.rescheduleStored(appContext) }
+                    .onFailure {
+                        LumiDiagnostics.record(appContext, "Boot morning summary reschedule failed", error = it)
+                    }
             }
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
@@ -124,6 +128,10 @@ class LumiReminderBootReceiver : BroadcastReceiver() {
                 runCatching { LumiInitiativeScheduler.scheduleNextFromStored(appContext) }
                     .onFailure {
                         LumiDiagnostics.record(appContext, "Time-change initiative reschedule failed", error = it)
+                    }
+                runCatching { LumiMorningScheduler.rescheduleStored(appContext) }
+                    .onFailure {
+                        LumiDiagnostics.record(appContext, "Time-change morning summary reschedule failed", error = it)
                     }
             }
         }

@@ -67,6 +67,7 @@ data class ChatUiState(
     val behaviorState: LumiEmotionalState = LumiEmotionalState(),
     val reminders: List<LumiReminder> = emptyList(),
     val notes: List<LumiNote> = emptyList(),
+    val morning: MorningSummaryPrefs = MorningSummaryPrefs(),
     val cloudConfigured: Boolean = false,
     val cloudApiSaving: Boolean = false,
     val cloudApiError: String? = null,
@@ -240,6 +241,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private val cloudApiKeyStore = CloudApiKeyStore(appContext)
     private val reminderStore = LumiReminderStore(appContext)
     private val noteStore = LumiNoteStore(appContext)
+    private val morningStore = LumiMorningStore(appContext)
     private val androidAssistant = LumiAndroidAssistant(appContext)
     private val personalityStore = LumiPersonalityStore(appContext)
     private val initiativeStore = LumiInitiativeStore(appContext)
@@ -267,6 +269,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             statusIsError = runtime == null,
             isBusy = runtime != null,
             notes = runCatching { noteStore.loadAll() }.getOrDefault(emptyList()),
+            morning = runCatching { morningStore.load() }.getOrDefault(MorningSummaryPrefs()),
         )
     )
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
@@ -615,6 +618,41 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             )
         }
         saveChatHistory()
+    }
+
+    /** One "welcome back" line that remembers how the last chat ended; empty when not applicable. */
+    private fun continuityMessages(restored: List<ChatMessage>, lastChatAtMillis: Long, nowMillis: Long): List<ChatMessage> {
+        if (restored.lastOrNull()?.id?.startsWith(LumiContinuity.ID_PREFIX) == true) return emptyList()
+        val text = LumiContinuity.greeting(
+            lastUserText = restored.lastOrNull { it.fromUser }?.text,
+            lastChatAtMillis = lastChatAtMillis,
+            nowMillis = nowMillis,
+        ) ?: return emptyList()
+        return listOf(ChatMessage(LumiContinuity.ID_PREFIX + UUID.randomUUID(), text, fromUser = false))
+    }
+
+    fun setMorningSummary(enabled: Boolean, minuteOfDay: Int) {
+        val prefs = MorningSummaryPrefs(enabled, minuteOfDay).normalized()
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    morningStore.save(prefs)
+                    LumiMorningScheduler.schedule(appContext, prefs)
+                }
+                val status = when {
+                    !prefs.enabled -> "Ringkasan pagi dimatikan"
+                    LumiNotificationHelper.canPostNotifications(appContext) ->
+                        "Ringkasan pagi aktif setiap ${MorningSummaryPrefs.formatMinute(prefs.minuteOfDay)} ♡"
+                    else -> "Ringkasan pagi aktif, tapi izin notifikasi belum diberikan (buka Pengingat)"
+                }
+                _uiState.update { it.copy(morning = prefs, status = status, statusIsError = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LumiDiagnostics.record(appContext, "Morning summary setting failed", error = e)
+                _uiState.update { it.copy(status = "Gagal menyimpan pengaturan ringkasan pagi", statusIsError = true) }
+            }
+        }
     }
 
     /** Saves text shared into Lumi from another app (Android share sheet). */
@@ -2457,7 +2495,11 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 messages = when {
                     historyRecoveryError != null -> emptyList()
                     restoredMessages.isEmpty() -> listOf(greetingMessage())
-                    else -> restoredMessages
+                    else -> restoredMessages + continuityMessages(
+                        restoredMessages,
+                        startup.initiative.lastChatAtMillis ?: 0L,
+                        nowMillis,
+                    )
                 },
                 historyRecoveryRequired = historyRecoveryError != null,
                 historyRecoveryError = historyRecoveryError,
@@ -2467,6 +2509,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             )
         }
         stateLoaded = true
+        runCatching { withContext(Dispatchers.IO) { LumiMorningScheduler.rescheduleStored(appContext) } }
+            .onFailure { LumiDiagnostics.record(appContext, "Morning summary schedule failed", error = it) }
         if (initiativeStorageHealthy) {
             runCatching {
                 withContext(Dispatchers.IO) {

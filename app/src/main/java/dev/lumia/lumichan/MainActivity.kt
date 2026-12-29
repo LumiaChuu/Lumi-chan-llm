@@ -980,6 +980,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             onSave = { prompt -> viewModel.saveSystemPrompt(prompt) },
             onExportLog = { logExporter.launch("lumi-debug.log") },
             onOpenBackup = { backupOpen = true },
+            onMorningChange = viewModel::setMorningSummary,
             onDismiss = { settingsOpen = false },
         )
     }
@@ -1393,6 +1394,7 @@ private fun SettingsDialog(
     onSave: (String) -> Unit,
     onExportLog: () -> Unit,
     onOpenBackup: () -> Unit,
+    onMorningChange: (Boolean, Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var draft by remember(state.systemPrompt) { mutableStateOf(state.systemPrompt) }
@@ -1448,6 +1450,27 @@ private fun SettingsDialog(
                         onDismiss()
                     },
                 ) { Text("Cadangkan & pulihkan data Lumi", color = AccentDeep) }
+                Text("Ringkasan pagi", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Notifikasi harian berisi sisa pengingat hari ini dan jumlah catatan. Dibuat di perangkat, tanpa internet.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                )
+                StyleOptionRow(
+                    title = "Waktu",
+                    options = listOf<Int?>(null) + MorningSummaryPrefs.PRESET_MINUTES,
+                    selected = if (state.morning.enabled) state.morning.minuteOfDay else null,
+                    label = { minute -> if (minute == null) "Mati" else MorningSummaryPrefs.formatMinute(minute) },
+                    onSelect = { minute ->
+                        if (!blocked) {
+                            if (minute == null) {
+                                onMorningChange(false, state.morning.minuteOfDay)
+                            } else {
+                                onMorningChange(true, minute)
+                            }
+                        }
+                    },
+                )
             }
         },
         confirmButton = {

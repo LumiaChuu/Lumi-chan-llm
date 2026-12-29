@@ -79,6 +79,10 @@ internal object LumiBehaviorEngine {
         return Instant.ofEpochMilli(nowMillis).atZone(zone).hour in 0..4
     }
 
+    /** True when the text sounds tired/stressed and is not a celebration. */
+    fun soundsDistressed(text: String): Boolean =
+        distressRegex.containsMatchIn(text) && !celebrationRegex.containsMatchIn(text)
+
     fun analyze(context: LumiBehaviorContext): LumiContextSignals {
         val text = context.userText.trim()
         if (text.isEmpty()) return LumiContextSignals()
