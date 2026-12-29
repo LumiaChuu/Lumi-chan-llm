@@ -93,6 +93,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import kotlinx.coroutines.delay
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -261,12 +270,66 @@ private fun LumiAvatar(
     modifier: Modifier = Modifier,
     ringColor: Color = Color.White,
     expression: LumiAvatarExpression = LumiAvatarExpression.NEUTRAL,
+    animated: Boolean = false,
+    speaking: Boolean = false,
 ) {
+    val context = LocalContext.current
+    // Respect the system "remove animations" setting.
+    val motionAllowed = animated && remember {
+        runCatching {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) > 0f
+        }.getOrDefault(true)
+    }
+    var blinking by remember { mutableStateOf(false) }
+    if (motionAllowed) {
+        LaunchedEffect(expression) {
+            blinking = false
+            if (!LumiAvatarMotion.canBlink(expression)) return@LaunchedEffect
+            while (true) {
+                delay(LumiAvatarMotion.nextBlinkDelayMillis(kotlin.random.Random.nextFloat()))
+                blinking = true
+                delay(LumiAvatarMotion.BLINK_MILLIS)
+                blinking = false
+            }
+        }
+    }
+    val breath: Float
+    val talk: Float
+    if (motionAllowed) {
+        val transition = rememberInfiniteTransition(label = "lumi-idle")
+        breath = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(3_200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "breath",
+        ).value
+        talk = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(260, easing = LinearEasing), RepeatMode.Reverse),
+            label = "talk",
+        ).value
+    } else {
+        breath = 0f
+        talk = 0f
+    }
+    val shown = if (blinking && motionAllowed) LumiAvatarExpression.HAPPY else expression
+    val scale = LumiAvatarMotion.scale(breath, talk, speaking)
+    val lift = LumiAvatarMotion.lift(talk, speaking)
     Image(
-        painter = painterResource(faceResFor(expression)),
+        painter = painterResource(faceResFor(shown)),
         contentDescription = "Avatar Lumi-chan",
         contentScale = ContentScale.Crop,
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationY = lift * size.toPx()
+            }
             .size(size)
             .clip(CircleShape)
             .border(2.dp, ringColor, CircleShape),
@@ -466,7 +529,13 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LumiAvatar(size = 46.dp, ringColor = moodTint(state.mood), expression = state.avatarState.expression)
+                    LumiAvatar(
+                        size = 46.dp,
+                        ringColor = moodTint(state.mood),
+                        expression = state.avatarState.expression,
+                        animated = true,
+                        speaking = state.isGenerating,
+                    )
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
