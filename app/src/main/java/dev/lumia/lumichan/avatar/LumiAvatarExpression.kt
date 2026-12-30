@@ -22,6 +22,9 @@ enum class LumiAvatarExpression(val label: String) {
     SURPRISED("Terkejut"),
     ANGRY("Kesal"),
     SLEEPY("Mengantuk"),
+    WINK("Kedip nakal"),
+    POUTY("Cemberut"),
+    CRYING("Menangis"),
 }
 
 /**
@@ -55,19 +58,25 @@ data class LumiAvatarSemanticState(
  * remain available for future explicit events, but are never guessed here.
  */
 object LumiAvatarExpressionMapper {
+    /** Intensity from which a playful mood becomes a full laugh (below it Lumi just winks) and sadness becomes tears. */
+    const val STRONG_PLAYFUL_INTENSITY = 70
+    const val STRONG_SAD_INTENSITY = 80
+
     fun fromMood(mood: LumiMoodState): LumiAvatarSemanticState {
         val expression = when (mood.emotion) {
             LumiEmotion.CALM -> LumiAvatarExpression.NEUTRAL
             LumiEmotion.HAPPY,
             LumiEmotion.PROUD -> LumiAvatarExpression.HAPPY
             LumiEmotion.EXCITED -> LumiAvatarExpression.EXCITED
-            LumiEmotion.PLAYFUL -> LumiAvatarExpression.LAUGHING
+            LumiEmotion.PLAYFUL ->
+                if (mood.intensity >= STRONG_PLAYFUL_INTENSITY) LumiAvatarExpression.LAUGHING else LumiAvatarExpression.WINK
             LumiEmotion.SHY,
             LumiEmotion.AFFECTIONATE -> LumiAvatarExpression.SHY
             LumiEmotion.CARING -> LumiAvatarExpression.NEUTRAL
-            LumiEmotion.SAD -> LumiAvatarExpression.SAD
+            LumiEmotion.SAD ->
+                if (mood.intensity >= STRONG_SAD_INTENSITY) LumiAvatarExpression.CRYING else LumiAvatarExpression.SAD
             LumiEmotion.WORRIED -> LumiAvatarExpression.THINKING
-            LumiEmotion.POUT -> LumiAvatarExpression.ANGRY
+            LumiEmotion.POUT -> LumiAvatarExpression.POUTY
         }
 
         return LumiAvatarSemanticState(

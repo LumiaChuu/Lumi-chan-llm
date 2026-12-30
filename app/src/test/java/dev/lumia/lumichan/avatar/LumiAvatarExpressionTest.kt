@@ -13,14 +13,14 @@ class LumiAvatarExpressionTest {
             LumiEmotion.CALM to LumiAvatarExpression.NEUTRAL,
             LumiEmotion.HAPPY to LumiAvatarExpression.HAPPY,
             LumiEmotion.EXCITED to LumiAvatarExpression.EXCITED,
-            LumiEmotion.PLAYFUL to LumiAvatarExpression.LAUGHING,
+            LumiEmotion.PLAYFUL to LumiAvatarExpression.WINK,
             LumiEmotion.SHY to LumiAvatarExpression.SHY,
             LumiEmotion.AFFECTIONATE to LumiAvatarExpression.SHY,
             LumiEmotion.CARING to LumiAvatarExpression.NEUTRAL,
             LumiEmotion.SAD to LumiAvatarExpression.SAD,
             LumiEmotion.WORRIED to LumiAvatarExpression.THINKING,
             LumiEmotion.PROUD to LumiAvatarExpression.HAPPY,
-            LumiEmotion.POUT to LumiAvatarExpression.ANGRY,
+            LumiEmotion.POUT to LumiAvatarExpression.POUTY,
         )
 
         val actual = LumiEmotion.entries.associateWith { emotion ->
@@ -63,6 +63,18 @@ class LumiAvatarExpressionTest {
         assertThrows(IllegalArgumentException::class.java) {
             LumiAvatarSemanticState(intensity = 101)
         }
+    }
+
+    @Test
+    fun strongPlayfulMoodLaughsAndStrongSadnessCries() {
+        fun expressionFor(emotion: LumiEmotion, intensity: Int) =
+            LumiAvatarExpressionMapper.fromMood(LumiMoodState(emotion = emotion, intensity = intensity)).expression
+
+        assertEquals(LumiAvatarExpression.WINK, expressionFor(LumiEmotion.PLAYFUL, 69))
+        assertEquals(LumiAvatarExpression.LAUGHING, expressionFor(LumiEmotion.PLAYFUL, 70))
+        assertEquals(LumiAvatarExpression.SAD, expressionFor(LumiEmotion.SAD, 79))
+        assertEquals(LumiAvatarExpression.CRYING, expressionFor(LumiEmotion.SAD, 80))
+        assertEquals(LumiAvatarExpression.CRYING, expressionFor(LumiEmotion.SAD, 100))
     }
 
     @Test

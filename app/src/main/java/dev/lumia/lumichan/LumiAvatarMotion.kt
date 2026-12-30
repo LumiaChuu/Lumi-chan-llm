@@ -15,6 +15,7 @@ internal object LumiAvatarMotion {
         LumiAvatarExpression.CONFUSED,
         LumiAvatarExpression.SHY,
         LumiAvatarExpression.ANGRY,
+        LumiAvatarExpression.POUTY,
         -> true
         LumiAvatarExpression.HAPPY,
         LumiAvatarExpression.EXCITED,
@@ -22,6 +23,8 @@ internal object LumiAvatarMotion {
         LumiAvatarExpression.SAD,
         LumiAvatarExpression.SURPRISED,
         LumiAvatarExpression.SLEEPY,
+        LumiAvatarExpression.WINK,
+        LumiAvatarExpression.CRYING,
         -> false
     }
 
