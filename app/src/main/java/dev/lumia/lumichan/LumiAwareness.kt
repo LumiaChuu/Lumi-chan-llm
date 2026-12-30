@@ -19,7 +19,7 @@ import java.time.ZoneId
 import java.util.Locale
 
 /** Opt-in switches for what Lumi may notice about the phone. Everything defaults to off. */
-internal data class AwarenessPrefs(
+data class AwarenessPrefs(
     val battery: Boolean = false,
     val calendar: Boolean = false,
     val weather: Boolean = false,
