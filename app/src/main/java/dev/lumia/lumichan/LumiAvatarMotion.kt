@@ -40,4 +40,48 @@ internal object LumiAvatarMotion {
 
     /** Upward lift as a fraction of the avatar size while speaking. */
     fun lift(talk: Float, speaking: Boolean): Float = if (speaking) -0.03f * talk.coerceIn(0f, 1f) else 0f
+
+    /** Offset as fractions of the avatar size (dx, dy) plus rotation in degrees. */
+    data class Offset(val dx: Float, val dy: Float, val rotation: Float)
+
+    const val ACTION_PERIOD_MILLIS = 1_000
+    const val SWAY_PERIOD_MILLIS = 5_000
+
+    /**
+     * Gentle idle sway for every face plus a per-expression gesture. [action] and [sway] are looping phases in 0..1
+     * (one cycle of [ACTION_PERIOD_MILLIS] / [SWAY_PERIOD_MILLIS]); [speaking] adds a small head bob.
+     */
+    fun offset(expression: LumiAvatarExpression, action: Float, sway: Float, speaking: Boolean = false): Offset {
+        val a = action.coerceIn(0f, 1f)
+        val w = sway.coerceIn(0f, 1f)
+        val tau = (2.0 * Math.PI).toFloat()
+        var dx = 0.006f * kotlin.math.sin(tau * w)
+        var dy = 0f
+        var rot = 1.5f * kotlin.math.sin(tau * w)
+        when (expression) {
+            LumiAvatarExpression.LAUGHING,
+            LumiAvatarExpression.EXCITED -> dy -= 0.05f * kotlin.math.abs(kotlin.math.sin(tau * a * 0.5f * 2f))
+            LumiAvatarExpression.ANGRY -> dx += 0.015f * kotlin.math.sin(tau * a * 4f)
+            LumiAvatarExpression.POUTY -> dx += 0.008f * kotlin.math.sin(tau * a * 3f)
+            LumiAvatarExpression.SAD,
+            LumiAvatarExpression.CRYING -> dy += 0.02f
+            LumiAvatarExpression.SLEEPY -> rot += 4f * kotlin.math.sin(tau * w * 0.5f)
+            LumiAvatarExpression.WINK -> rot += 3f * kotlin.math.sin(tau * w)
+            LumiAvatarExpression.CONFUSED,
+            LumiAvatarExpression.THINKING -> rot += 3f * kotlin.math.sin(tau * w * 2f)
+            else -> Unit
+        }
+        if (speaking) rot += 1.2f * kotlin.math.sin(tau * a * 2f)
+        return Offset(dx, dy, rot)
+    }
+
+    /** Starting scale of the spring "pop" played when the face changes. */
+    fun popStartScale(expression: LumiAvatarExpression): Float = when (expression) {
+        LumiAvatarExpression.SURPRISED -> 1.22f
+        LumiAvatarExpression.EXCITED,
+        LumiAvatarExpression.LAUGHING -> 1.16f
+        LumiAvatarExpression.SLEEPY,
+        LumiAvatarExpression.SAD -> 1.04f
+        else -> 1.12f
+    }
 }
