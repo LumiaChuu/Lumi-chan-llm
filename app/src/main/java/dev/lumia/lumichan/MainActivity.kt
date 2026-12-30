@@ -83,6 +83,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -102,6 +103,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -121,19 +123,19 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 // Kawaii pastel palette — soft sakura pink, lavender, and cream.
-private val BackgroundTop = Color(0xFFFFF0F8)
-private val BackgroundMiddle = Color(0xFFFFF7FC)
-private val BackgroundBottom = Color(0xFFF1EAFF)
+private val BackgroundTop = Color(0xFFF5EEFF)
+private val BackgroundMiddle = Color(0xFFFAF6FF)
+private val BackgroundBottom = Color(0xFFE9DDFF)
 private val Panel = Color(0xFFFFFFFF)
-private val PanelSoft = Color(0xFFFFF7FB)
-private val Accent = Color(0xFFE84C93)
-private val AccentDeep = Color(0xFFC92F78)
-private val Pink = Color(0xFFFF8FBF)
+private val PanelSoft = Color(0xFFF8F3FF)
+private val Accent = Color(0xFF8A56E8)
+private val AccentDeep = Color(0xFF6B38C4)
+private val Pink = Color(0xFFB48CFF)
 private val Lavender = Color(0xFFB79CFF)
-private val TextDark = Color(0xFF4A2C4A)
-private val Muted = Color(0xFF9B7E9B)
-private val Track = Color(0xFFFFD9EA)
-private val LumiBorder = Color(0xFFFFD0E6)
+private val TextDark = Color(0xFF2E1B4A)
+private val Muted = Color(0xFF7D6B9B)
+private val Track = Color(0xFFE6D9FF)
+private val LumiBorder = Color(0xFFD9C8FF)
 private val Ready = Color(0xFF4FCB9B)
 private val Warning = Color(0xFFFFB84D)
 private val Danger = Color(0xFFFF6B8B)
@@ -147,7 +149,7 @@ private val LumiShapes = Shapes(
 private val LumiColorScheme = lightColorScheme(
     primary = Accent,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE1EE),
+    primaryContainer = Color(0xFFE9DDFF),
     onPrimaryContainer = TextDark,
     secondary = Lavender,
     onSecondary = TextDark,
@@ -159,7 +161,7 @@ private val LumiColorScheme = lightColorScheme(
     onSurface = TextDark,
     surfaceVariant = PanelSoft,
     onSurfaceVariant = Muted,
-    outline = Color(0xFFFFC2DE),
+    outline = Color(0xFFCDB8FF),
     error = Danger,
     onError = Color.White,
 )
@@ -1470,6 +1472,11 @@ private fun SettingsDialog(
 ) {
     var draft by remember(state.systemPrompt) { mutableStateOf(state.systemPrompt) }
     val blocked = state.isBusy || state.isGenerating
+    val settingsContext = LocalContext.current
+    val settingsScope = rememberCoroutineScope()
+    var updateText by remember { mutableStateOf<String?>(null) }
+    var updateUrl by remember { mutableStateOf<String?>(null) }
+    var updateChecking by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Panel,
@@ -1521,6 +1528,36 @@ private fun SettingsDialog(
                         onDismiss()
                     },
                 ) { Text("Cadangkan & pulihkan data Lumi", color = AccentDeep) }
+                TextButton(
+                    enabled = !updateChecking,
+                    onClick = {
+                        updateChecking = true
+                        updateText = "Memeriksa…"
+                        updateUrl = null
+                        val current = runCatching {
+                            settingsContext.packageManager.getPackageInfo(settingsContext.packageName, 0).versionName
+                        }.getOrNull().orEmpty().ifBlank { "0" }
+                        settingsScope.launch {
+                            when (val r = LumiUpdateChecker.check(current)) {
+                                is LumiUpdateChecker.Result.UpToDate -> updateText = "Sudah versi terbaru (v${r.version})."
+                                is LumiUpdateChecker.Result.Available -> {
+                                    updateText = "Versi baru v${r.version} tersedia (kamu v$current)."
+                                    updateUrl = r.pageUrl
+                                }
+                                is LumiUpdateChecker.Result.Failed -> updateText = r.message
+                            }
+                            updateChecking = false
+                        }
+                    },
+                ) { Text("Cek pembaruan", color = AccentDeep) }
+                updateText?.let { Text(it, color = Muted, fontSize = 11.sp) }
+                updateUrl?.let { url ->
+                    TextButton(onClick = {
+                        runCatching {
+                            settingsContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }) { Text("Buka halaman rilis", color = AccentDeep) }
+                }
                 Text("Ringkasan pagi", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     "Notifikasi harian berisi sisa pengingat hari ini dan jumlah catatan. Dibuat di perangkat, tanpa internet.",
@@ -1994,6 +2031,9 @@ private fun CloudApiDialog(
         mutableStateOf(if (provider == state.cloudProvider) state.cloudBaseUrl else provider.defaultBaseUrl)
     }
     var apiKey by remember { mutableStateOf("") }
+    val testScope = rememberCoroutineScope()
+    var testText by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     val blocked = state.isBusy || state.isGenerating || state.cloudApiSaving
     val initialSaveTick = remember { state.cloudApiSaveTick }
@@ -2097,6 +2137,26 @@ private fun CloudApiDialog(
                         unfocusedBorderColor = LumiBorder,
                         cursorColor = AccentDeep,
                     ),
+                )
+                TextButton(
+                    enabled = !blocked && !testing && apiKey.isNotBlank() && model.isNotBlank(),
+                    onClick = {
+                        testing = true
+                        testText = "Menguji…"
+                        val cfg = CloudApiConfig(provider, baseUrl.trim(), model.trim(), apiKey.trim())
+                        testScope.launch {
+                            testText = when (val r = CloudConnectionTester.test(cfg)) {
+                                is CloudConnectionTester.Result.Ok -> "Berhasil: model membalas."
+                                is CloudConnectionTester.Result.Failed -> "Gagal: ${r.message}"
+                            }
+                            testing = false
+                        }
+                    },
+                ) { Text("Tes koneksi model", color = AccentDeep) }
+                Text(
+                    testText ?: "Isi API key baru untuk bisa menguji; key tersimpan tidak dipakai untuk tes.",
+                    color = Muted,
+                    fontSize = 11.sp,
                 )
                 if (state.cloudConfigured) {
                     Text(

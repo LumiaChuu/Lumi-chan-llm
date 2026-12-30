@@ -113,6 +113,9 @@ The fork's Android binding adds mobile memory/runtime optimizations plus `cancel
 - **Ritme hari:** Lumi's tone shifts with the time of day (fresh morning, relaxed afternoon, warm evening, soft and sleepy late night); her idle face turns sleepy after midnight. She looks confused when a command or reply fails, and surprised when you return after 3+ days away.
 - **Hubungan yang tumbuh:** her way of speaking follows closeness (shy and polite at first, then relaxed, teasing, and very open), plus a few small quirks (likes cute things, chatting and stars; dislikes boring things and bugs).
 - **Model cadangan (API):** optional second model ID in the **API** dialog, used once if the primary fails with 402/404/429/5xx before replying.
+- **Tema ungu:** the whole UI now uses a lavender/purple palette matching the app icon.
+- **Cek pembaruan:** **Pengaturan → Cek pembaruan** asks the public GitHub Releases API for the latest tag and links to the release page when a newer one exists. It never downloads or installs anything.
+- **Tes koneksi model:** the **API** dialog has a button that sends one tiny request with the typed key/model/base URL, so mistakes show up before saving.
 - **Mode Tenang & gaya bicara:** Lumi switches to a calm, gentle mode when you sound tired or stressed (or it is very late at night). Formality, emoji level and reply length are set in **Kepribadian → Gaya bicara**.
 - **Cadangan terenkripsi:** **Pengaturan → Cadangkan & pulihkan data Lumi** writes memories, relationship profile, reminders and personality to a file encrypted with your password (PBKDF2-SHA256 + AES-256-GCM). Chat history and API keys are not included. Restoring merges (newer memories win, nothing is deleted). The password cannot be recovered.
 - **Android utilities:** `pasang timer 5 menit untuk masak`, `pasang alarm jam 6 pagi`, `buka WhatsApp`, `buka google.com`, `cari di google anime terbaik`, `kirim sms ke 0812... isi halo`, `telepon 0812...`, `buka wifi`.
