@@ -78,6 +78,8 @@ data class ChatUiState(
     val cloudProvider: CloudApiProvider = CloudApiProvider.OPENAI,
     val cloudModel: String = CloudApiProvider.OPENAI.defaultModel,
     val cloudFallbackModel: String = "",
+    val closeness: Int = 0,
+    val unlockedExpressions: Set<LumiAvatarExpression> = emptySet(),
     /** Short-lived expression (confused/surprised) that overrides the mood face. */
     val transientExpression: LumiAvatarExpression? = null,
     val cloudBaseUrl: String = CloudApiProvider.OPENAI.defaultBaseUrl,
@@ -652,6 +654,38 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         return listOf(ChatMessage(LumiContinuity.ID_PREFIX + UUID.randomUUID(), text, fromUser = false))
     }
 
+    /** A once-a-day greeting for New Year or a "days together" milestone. */
+    private fun specialDayMessages(nowMillis: Long): List<ChatMessage> {
+        val zone = java.time.ZoneId.systemDefault()
+        val key = LumiSpecialDays.dayKey(nowMillis, zone)
+        if (LumiExpressionCollection.specialDayShown(appContext) == key) return emptyList()
+        val first = relationshipProfile.milestones.minOfOrNull { it.occurredAtEpochMillis }
+        val text = LumiSpecialDays.message(nowMillis, zone, first) ?: return emptyList()
+        LumiExpressionCollection.markSpecialDayShown(appContext, key)
+        return listOf(ChatMessage(UUID.randomUUID().toString(), text, fromUser = false))
+    }
+
+    private var pokeCount = 0
+    private var lastPokeAt = 0L
+
+    /** Tap on the avatar: a short expression plus a one-line reaction in the status bar. */
+    fun pokeAvatar() {
+        val now = System.currentTimeMillis()
+        pokeCount = LumiPoke.nextCount(pokeCount, lastPokeAt, now)
+        lastPokeAt = now
+        val reaction = LumiPoke.reaction(pokeCount)
+        flashExpression(reaction.expression)
+        _uiState.update { it.copy(status = reaction.text, statusIsError = false) }
+    }
+
+    /** Called by the UI with the face currently shown; remembers it for the gallery. */
+    fun recordExpression(expression: LumiAvatarExpression) {
+        if (expression in _uiState.value.unlockedExpressions) return
+        val updated = _uiState.value.unlockedExpressions + expression
+        _uiState.update { it.copy(unlockedExpressions = updated) }
+        LumiExpressionCollection.save(appContext, updated)
+    }
+
     fun setMorningSummary(enabled: Boolean, minuteOfDay: Int) {
         val prefs = MorningSummaryPrefs(enabled, minuteOfDay).normalized()
         viewModelScope.launch {
@@ -907,7 +941,15 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             nowMillis,
         )
         if (updated == relationshipProfile) return
+        val levelBefore = LumiLevel.of(relationshipProfile.closeness).index
         relationshipProfile = updated
+        val levelAfter = LumiLevel.of(updated.closeness)
+        _uiState.update {
+            it.copy(
+                closeness = updated.closeness,
+                status = if (levelAfter.index > levelBefore) "Level naik: ${levelAfter.name} ♡" else it.status,
+            )
+        }
         initiativeSnapshot = initiativeSnapshot.copy(hasRelationshipMemory = true)
         viewModelScope.launch {
             try {
@@ -2522,13 +2564,15 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         restoredMessages,
                         startup.initiative.lastChatAtMillis ?: 0L,
                         nowMillis,
-                    )
+                    ) + specialDayMessages(nowMillis)
                 },
                 historyRecoveryRequired = historyRecoveryError != null,
                 historyRecoveryError = historyRecoveryError,
                 reminders = restoredReminders,
                 personality = loadedPersonality,
                 behaviorState = loadedBehavior,
+                closeness = relationshipProfile.closeness,
+                unlockedExpressions = LumiExpressionCollection.load(appContext),
             )
         }
         stateLoaded = true

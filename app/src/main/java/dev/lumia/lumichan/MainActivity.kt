@@ -17,6 +17,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -374,6 +375,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var settingsOpen by remember { mutableStateOf(false) }
     var notesOpen by remember { mutableStateOf(false) }
     var backupOpen by remember { mutableStateOf(false) }
+    var galleryOpen by remember { mutableStateOf(false) }
     var modelsOpen by remember { mutableStateOf(false) }
     var memoriesOpen by remember { mutableStateOf(false) }
     var remindersOpen by remember { mutableStateOf(false) }
@@ -537,6 +539,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         expression = state.displayExpression(),
                         animated = true,
                         speaking = state.isGenerating,
+                        modifier = Modifier.clip(CircleShape).clickable(onClick = viewModel::pokeAvatar),
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
@@ -553,6 +556,20 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val level = LumiLevel.of(state.closeness)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { galleryOpen = true }.padding(top = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("♡ Lv${level.index} ${level.name}", color = AccentDeep, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.width(6.dp))
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { level.progress },
+                                modifier = Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp)),
+                                color = Accent,
+                                trackColor = Track,
+                            )
+                        }
                     }
                     IconButton(
                         onClick = {
@@ -1056,6 +1073,13 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             onMorningChange = viewModel::setMorningSummary,
             onDismiss = { settingsOpen = false },
         )
+    }
+
+    val shownExpression = state.displayExpression()
+    LaunchedEffect(shownExpression) { viewModel.recordExpression(shownExpression) }
+
+    if (galleryOpen) {
+        ExpressionGalleryDialog(unlocked = state.unlockedExpressions, onDismiss = { galleryOpen = false })
     }
 
     if (backupOpen) {
@@ -2256,3 +2280,51 @@ private fun ChatUiState.displayExpression(): dev.lumia.lumichan.avatar.LumiAvata
         System.currentTimeMillis(),
         java.time.ZoneId.systemDefault(),
     )
+
+@Composable
+private fun ExpressionGalleryDialog(unlocked: Set<LumiAvatarExpression>, onDismiss: () -> Unit) {
+    val all = LumiAvatarExpression.values().toList()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = TextDark,
+        textContentColor = TextDark,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Koleksi ekspresi ${unlocked.size}/${all.size} ♡", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                all.chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        row.forEach { expr ->
+                            val has = expr in unlocked
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                if (has) {
+                                    Image(
+                                        painter = painterResource(faceResFor(expr)),
+                                        contentDescription = expr.label,
+                                        modifier = Modifier.size(64.dp).clip(CircleShape),
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier.size(64.dp).background(Track, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Text("?", color = Muted, fontSize = 24.sp, fontWeight = FontWeight.Bold) }
+                                }
+                                Text(if (has) expr.label else "???", fontSize = 11.sp, color = if (has) TextDark else Muted)
+                            }
+                        }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                Text("Ketuk avatar, ajak ngobrol, atau tunggu mood Lumi berubah untuk membuka wajah baru.", color = Muted, fontSize = 11.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup", color = AccentDeep) } },
+    )
+}
