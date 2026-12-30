@@ -302,6 +302,8 @@ private fun LumiAvatar(
     }
     val breath: Float
     val talk: Float
+    val action: Float
+    val sway: Float
     if (motionAllowed) {
         val transition = rememberInfiniteTransition(label = "lumi-idle")
         breath = transition.animateFloat(
@@ -316,27 +318,62 @@ private fun LumiAvatar(
             animationSpec = infiniteRepeatable(tween(260, easing = LinearEasing), RepeatMode.Reverse),
             label = "talk",
         ).value
+        action = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(LumiAvatarMotion.ACTION_PERIOD_MILLIS, easing = LinearEasing), RepeatMode.Restart),
+            label = "action",
+        ).value
+        sway = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(LumiAvatarMotion.SWAY_PERIOD_MILLIS, easing = LinearEasing), RepeatMode.Restart),
+            label = "sway",
+        ).value
     } else {
         breath = 0f
         talk = 0f
+        action = 0f
+        sway = 0f
     }
     val shown = if (blinking && motionAllowed) LumiAvatarExpression.HAPPY else expression
     val scale = LumiAvatarMotion.scale(breath, talk, speaking)
     val lift = LumiAvatarMotion.lift(talk, speaking)
-    Image(
-        painter = painterResource(faceResFor(shown)),
-        contentDescription = "Avatar Lumi-chan",
-        contentScale = ContentScale.Crop,
+    val pop = remember { androidx.compose.animation.core.Animatable(1f) }
+    if (motionAllowed) {
+        LaunchedEffect(expression) {
+            pop.snapTo(LumiAvatarMotion.popStartScale(expression))
+            pop.animateTo(
+                1f,
+                androidx.compose.animation.core.spring(dampingRatio = 0.35f, stiffness = 380f),
+            )
+        }
+    }
+    val motion = LumiAvatarMotion.offset(expression, action, sway, speaking)
+    androidx.compose.animation.Crossfade(
+        targetState = shown,
+        animationSpec = tween(if (motionAllowed) 90 else 0),
+        label = "lumi-face",
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationY = lift * size.toPx()
+                val total = scale * pop.value
+                scaleX = total
+                scaleY = total
+                translationX = motion.dx * size.toPx()
+                translationY = (lift + motion.dy) * size.toPx()
+                rotationZ = motion.rotation
             }
             .size(size)
             .clip(CircleShape)
             .border(2.dp, ringColor, CircleShape),
-    )
+    ) { face ->
+        Image(
+            painter = painterResource(faceResFor(face)),
+            contentDescription = "Avatar Lumi-chan",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
 }
 
 @Composable
