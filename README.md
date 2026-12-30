@@ -116,6 +116,11 @@ The fork's Android binding adds mobile memory/runtime optimizations plus `cancel
 - **Tema ungu:** the whole UI now uses a lavender/purple palette matching the app icon.
 - **Cek pembaruan:** **Pengaturan → Cek pembaruan** asks the public GitHub Releases API for the latest tag and links to the release page when a newer one exists. It never downloads or installs anything.
 - **Tes koneksi model:** the **API** dialog has a button that sends one tiny request with the typed key/model/base URL, so mistakes show up before saving.
+- **Widget layar utama:** add the "Lumi-chan" widget; it shows her face for the time of day and one line per day, and opens the chat when tapped.
+- **Ketuk avatar:** tapping the header avatar makes her react (surprised, shy, wink, pouty, finally angry if you keep poking).
+- **Level kedekatan:** a heart bar under the title shows the closeness level (Baru kenal → Mulai akrab → Dekat → Sangat dekat); a level-up shows in the status line.
+- **Hari spesial:** once a day she greets New Year's Eve/Day and "days together" milestones (7, 30, 100, 200, 365, ... days since the first recorded milestone).
+- **Koleksi ekspresi:** tap the level bar to open the gallery of the 14 faces; each unlocks the first time you see it.
 - **Mode Tenang & gaya bicara:** Lumi switches to a calm, gentle mode when you sound tired or stressed (or it is very late at night). Formality, emoji level and reply length are set in **Kepribadian → Gaya bicara**.
 - **Cadangan terenkripsi:** **Pengaturan → Cadangkan & pulihkan data Lumi** writes memories, relationship profile, reminders and personality to a file encrypted with your password (PBKDF2-SHA256 + AES-256-GCM). Chat history and API keys are not included. Restoring merges (newer memories win, nothing is deleted). The password cannot be recovered.
 - **Android utilities:** `pasang timer 5 menit untuk masak`, `pasang alarm jam 6 pagi`, `buka WhatsApp`, `buka google.com`, `cari di google anime terbaik`, `kirim sms ke 0812... isi halo`, `telepon 0812...`, `buka wifi`.
