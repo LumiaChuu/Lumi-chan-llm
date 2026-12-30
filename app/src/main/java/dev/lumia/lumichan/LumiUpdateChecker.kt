@@ -1,6 +1,7 @@
 package dev.lumia.lumichan
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -79,8 +80,8 @@ internal object CloudConnectionTester {
         val cfg = config.normalized().copy(fallbackModel = "")
         cfg.validate()
         withTimeout(25_000) {
-            CloudLlmEngine(cfg, "Balas satu kata.").generate("Halo", 8).collect { return@withTimeout Result.Ok }
-            Result.Failed("Model tidak mengirim balasan.")
+            val first = CloudLlmEngine(cfg, "Balas satu kata.").generate("Halo", 8).firstOrNull()
+            if (first != null) Result.Ok else Result.Failed("Model tidak mengirim balasan.")
         }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
