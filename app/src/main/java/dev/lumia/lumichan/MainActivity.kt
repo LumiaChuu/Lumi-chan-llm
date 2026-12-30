@@ -428,6 +428,17 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     ) { granted ->
         notificationsGranted = granted
     }
+    var pendingAwareness by remember { mutableStateOf<String?>(null) }
+    val awarenessPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        when (pendingAwareness) {
+            "calendar" -> viewModel.setAwareness(calendar = granted)
+            "weather" -> viewModel.setAwareness(weather = granted)
+        }
+        pendingAwareness = null
+    }
+    var focusOpen by remember { mutableStateOf(false) }
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -652,6 +663,11 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         "Catatan ${state.notes.size}",
                         enabled = !state.isGenerating,
                         onClick = { notesOpen = true },
+                    )
+                    KawaiiChip(
+                        if (state.focusRemainingSeconds > 0) "Fokus ${LumiFocus.format(state.focusRemainingSeconds)}" else "Fokus",
+                        enabled = !state.isGenerating,
+                        onClick = { focusOpen = true },
                     )
                     KawaiiChip("API", enabled = canInteract, onClick = { cloudApiOpen = true })
                     KawaiiChip("Avatar", enabled = !state.isGenerating, onClick = { avatarOpen = true })
@@ -1108,12 +1124,43 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             onExportLog = { logExporter.launch("lumi-debug.log") },
             onOpenBackup = { backupOpen = true },
             onMorningChange = viewModel::setMorningSummary,
+            onAwarenessChange = { kind, enabled ->
+                when {
+                    kind == "battery" -> viewModel.setAwareness(battery = enabled)
+                    !enabled -> if (kind == "calendar") viewModel.setAwareness(calendar = false) else viewModel.setAwareness(weather = false)
+                    kind == "calendar" -> {
+                        if (LumiAwarenessProvider.hasPermission(context, android.Manifest.permission.READ_CALENDAR)) {
+                            viewModel.setAwareness(calendar = true)
+                        } else {
+                            pendingAwareness = "calendar"
+                            awarenessPermissionLauncher.launch(android.Manifest.permission.READ_CALENDAR)
+                        }
+                    }
+                    kind == "weather" -> {
+                        if (LumiAwarenessProvider.hasPermission(context, android.Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                            viewModel.setAwareness(weather = true)
+                        } else {
+                            pendingAwareness = "weather"
+                            awarenessPermissionLauncher.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                        }
+                    }
+                }
+            },
             onDismiss = { settingsOpen = false },
         )
     }
 
     val shownExpression = state.displayExpression()
     LaunchedEffect(shownExpression) { viewModel.recordExpression(shownExpression) }
+
+    if (focusOpen) {
+        FocusDialog(
+            remainingSeconds = state.focusRemainingSeconds,
+            onStart = { minutes -> viewModel.startFocus(minutes); focusOpen = false },
+            onStop = { viewModel.stopFocus(); focusOpen = false },
+            onDismiss = { focusOpen = false },
+        )
+    }
 
     if (galleryOpen) {
         ExpressionGalleryDialog(unlocked = state.unlockedExpressions, onDismiss = { galleryOpen = false })
@@ -1529,6 +1576,7 @@ private fun SettingsDialog(
     onExportLog: () -> Unit,
     onOpenBackup: () -> Unit,
     onMorningChange: (Boolean, Int) -> Unit,
+    onAwarenessChange: (String, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var draft by remember(state.systemPrompt) { mutableStateOf(state.systemPrompt) }
@@ -1618,6 +1666,29 @@ private fun SettingsDialog(
                             settingsContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
                     }) { Text("Buka halaman rilis", color = AccentDeep) }
+                }
+                Text("Kesadaran Lumi (opsional)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Hanya potongan singkat ikut ke prompt. Bila memakai Cloud API, potongan itu ikut terkirim ke provider. Cuaca memakai lokasi kasar (dibulatkan ±11 km) ke Open-Meteo.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    KawaiiChip(
+                        "Baterai: ${if (state.awareness.battery) "Aktif" else "Mati"}",
+                        enabled = !blocked,
+                        onClick = { onAwarenessChange("battery", !state.awareness.battery) },
+                    )
+                    KawaiiChip(
+                        "Kalender: ${if (state.awareness.calendar) "Aktif" else "Mati"}",
+                        enabled = !blocked,
+                        onClick = { onAwarenessChange("calendar", !state.awareness.calendar) },
+                    )
+                    KawaiiChip(
+                        "Cuaca: ${if (state.awareness.weather) "Aktif" else "Mati"}",
+                        enabled = !blocked,
+                        onClick = { onAwarenessChange("weather", !state.awareness.weather) },
+                    )
                 }
                 Text("Ringkasan pagi", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(
@@ -2363,5 +2434,42 @@ private fun ExpressionGalleryDialog(unlocked: Set<LumiAvatarExpression>, onDismi
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup", color = AccentDeep) } },
+    )
+}
+
+@Composable
+private fun FocusDialog(
+    remainingSeconds: Int,
+    onStart: (Int) -> Unit,
+    onStop: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = TextDark,
+        textContentColor = TextDark,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text("Fokus bareng Lumi ♡", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (remainingSeconds > 0) {
+                    Text("Sisa waktu ${LumiFocus.format(remainingSeconds)}", fontWeight = FontWeight.SemiBold)
+                    Text("Timer berjalan selama aplikasi tetap terbuka.", color = Muted, fontSize = 11.sp)
+                } else {
+                    Text("Pilih durasi, Lumi menemani sampai selesai.", fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LumiFocus.PRESET_MINUTES.forEach { m -> KawaiiChip("$m mnt", enabled = true, onClick = { onStart(m) }) }
+                    }
+                    Text("Timer berjalan selama aplikasi tetap terbuka.", color = Muted, fontSize = 11.sp)
+                }
+            }
+        },
+        confirmButton = {
+            if (remainingSeconds > 0) {
+                TextButton(onClick = onStop) { Text("Hentikan", color = Danger) }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Tutup", color = Muted) } },
     )
 }
