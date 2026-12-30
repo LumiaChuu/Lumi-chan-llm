@@ -79,6 +79,9 @@ data class ChatUiState(
     val cloudModel: String = CloudApiProvider.OPENAI.defaultModel,
     val cloudFallbackModel: String = "",
     val closeness: Int = 0,
+    val awareness: AwarenessPrefs = AwarenessPrefs(),
+    val focusRemainingSeconds: Int = 0,
+    val focusMinutes: Int = 0,
     val unlockedExpressions: Set<LumiAvatarExpression> = emptySet(),
     /** Short-lived expression (confused/surprised) that overrides the mood face. */
     val transientExpression: LumiAvatarExpression? = null,
@@ -459,7 +462,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     behavior = _uiState.value.behaviorState,
                     personality = _uiState.value.personality,
                     relationship = relationshipProfile,
-                    rhythm = LumiDayRhythm.instruction(System.currentTimeMillis(), java.time.ZoneId.systemDefault()),
+                    rhythm = rhythmAndDeviceContext(),
                 )
                 val contextualPrompt = when {
                     snapshot.useCloudApi ->
@@ -663,6 +666,70 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         val text = LumiSpecialDays.message(nowMillis, zone, first) ?: return emptyList()
         LumiExpressionCollection.markSpecialDayShown(appContext, key)
         return listOf(ChatMessage(UUID.randomUUID().toString(), text, fromUser = false))
+    }
+
+    /** Day-rhythm tone plus the opt-in device context (battery, calendar, weather, late-night habit). */
+    private suspend fun rhythmAndDeviceContext(): String {
+        val now = System.currentTimeMillis()
+        val zone = java.time.ZoneId.systemDefault()
+        val nightOwl = withContext(Dispatchers.IO) { LumiHabits.recordNow(appContext, now, zone) }
+        val device = runCatching {
+            LumiAwarenessProvider.build(appContext, _uiState.value.awareness, now, zone, nightOwl)
+        }.getOrNull()
+        return LumiDayRhythm.instruction(now, zone) + (device?.let { "\n\n$it" } ?: "")
+    }
+
+    fun setAwareness(battery: Boolean? = null, calendar: Boolean? = null, weather: Boolean? = null) {
+        val current = _uiState.value.awareness
+        val updated = current.copy(
+            battery = battery ?: current.battery,
+            calendar = calendar ?: current.calendar,
+            weather = weather ?: current.weather,
+        )
+        _uiState.update { it.copy(awareness = updated) }
+        LumiAwarenessStore.save(appContext, updated)
+    }
+
+    private var focusJob: Job? = null
+
+    fun startFocus(minutes: Int) {
+        if (minutes <= 0) return
+        focusJob?.cancel()
+        _uiState.update {
+            it.copy(
+                focusMinutes = minutes,
+                focusRemainingSeconds = minutes * 60,
+                messages = it.messages + ChatMessage(UUID.randomUUID().toString(), LumiFocus.startMessage(minutes), fromUser = false),
+            )
+        }
+        focusJob = viewModelScope.launch {
+            var left = minutes * 60
+            while (left > 0) {
+                delay(1_000)
+                left -= 1
+                _uiState.update { it.copy(focusRemainingSeconds = left) }
+            }
+            _uiState.update {
+                it.copy(
+                    focusRemainingSeconds = 0,
+                    focusMinutes = 0,
+                    messages = it.messages + ChatMessage(UUID.randomUUID().toString(), LumiFocus.doneMessage(minutes), fromUser = false),
+                )
+            }
+            flashExpression(LumiAvatarExpression.LAUGHING, 6_000L)
+        }
+    }
+
+    fun stopFocus() {
+        if (_uiState.value.focusRemainingSeconds <= 0) return
+        focusJob?.cancel()
+        _uiState.update {
+            it.copy(
+                focusRemainingSeconds = 0,
+                focusMinutes = 0,
+                messages = it.messages + ChatMessage(UUID.randomUUID().toString(), LumiFocus.stoppedMessage(), fromUser = false),
+            )
+        }
     }
 
     private var pokeCount = 0
@@ -2573,6 +2640,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 behaviorState = loadedBehavior,
                 closeness = relationshipProfile.closeness,
                 unlockedExpressions = LumiExpressionCollection.load(appContext),
+                awareness = LumiAwarenessStore.load(appContext),
             )
         }
         stateLoaded = true
