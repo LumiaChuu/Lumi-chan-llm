@@ -17,4 +17,7 @@ internal fun faceResFor(expression: LumiAvatarExpression): Int = when (expressio
     LumiAvatarExpression.SURPRISED -> R.drawable.lumi_face_surprised
     LumiAvatarExpression.ANGRY -> R.drawable.lumi_face_angry
     LumiAvatarExpression.SLEEPY -> R.drawable.lumi_face_sleepy
+    LumiAvatarExpression.WINK -> R.drawable.lumi_face_wink
+    LumiAvatarExpression.POUTY -> R.drawable.lumi_face_pouty
+    LumiAvatarExpression.CRYING -> R.drawable.lumi_face_crying
 }
