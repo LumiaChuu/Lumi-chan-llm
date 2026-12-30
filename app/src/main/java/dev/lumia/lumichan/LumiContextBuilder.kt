@@ -16,11 +16,13 @@ internal object LumiContextBuilder {
         behavior: LumiEmotionalState? = null,
         personality: LumiPersonalityPreferences? = null,
         relationship: RelationshipProfile? = null,
+        rhythm: String? = null,
     ): String {
         val blocks = buildList {
             if (relationship != null) {
                 add(RelationshipPromptBuilder.build(relationship))
             }
+            if (rhythm != null) add(rhythm)
             if (behavior != null) {
                 add(LumiPersonalityPromptBuilder.build(behavior, personality))
             }

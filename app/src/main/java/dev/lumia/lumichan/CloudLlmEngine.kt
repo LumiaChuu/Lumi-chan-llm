@@ -7,6 +7,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -279,6 +280,9 @@ internal object CloudSseParser {
  * thread-safe cancellation.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
+/** An HTTP failure from the provider; the status lets callers decide whether to try a fallback model. */
+internal class CloudHttpException(val status: Int, message: String) : IllegalStateException(message)
+
 internal class CloudLlmEngine(
     private val config: CloudApiConfig,
     initialSystemPrompt: String,
@@ -290,6 +294,9 @@ internal class CloudLlmEngine(
 
     /** Optional callback for performance metrics. */
     @Volatile var onMetrics: ((CloudMetrics) -> Unit)? = null
+
+    /** Called with (failedModel, fallbackModel, httpStatus) right before the fallback model is tried. */
+    @Volatile var onFallback: ((String, String, Int) -> Unit)? = null
 
     data class CloudMetrics(
         val connectHeadersMs: Long,
@@ -336,7 +343,28 @@ internal class CloudLlmEngine(
         updateSystemPrompt(systemPrompt)
     }
 
-    override fun generate(prompt: String, maxTokens: Int): Flow<String> = callbackFlow {
+    /**
+     * Streams a reply. If the main model is unavailable (see [FALLBACK_STATUSES]) before any text was
+     * produced and a fallback model is configured, the same prompt is retried once with that model.
+     */
+    override fun generate(prompt: String, maxTokens: Int): Flow<String> = flow {
+        var emitted = false
+        try {
+            generateOnce(config, prompt, maxTokens).collect {
+                emitted = true
+                emit(it)
+            }
+        } catch (error: CloudHttpException) {
+            val alternative = config.fallbackModel.trim()
+            if (emitted || alternative.isBlank() || alternative == config.model || error.status !in FALLBACK_STATUSES) {
+                throw error
+            }
+            onFallback?.invoke(config.model, alternative, error.status)
+            generateOnce(config.copy(model = alternative, fallbackModel = ""), prompt, maxTokens).collect { emit(it) }
+        }
+    }
+
+    private fun generateOnce(cfg: CloudApiConfig, prompt: String, maxTokens: Int): Flow<String> = callbackFlow {
         require(prompt.isNotBlank()) { "Prompt must not be blank." }
         require(maxTokens > 0) { "maxTokens must be greater than zero." }
 
@@ -362,13 +390,13 @@ internal class CloudLlmEngine(
                     .put(JSONObject().put("role", "system").put("content", systemPrompt))
                     .put(JSONObject().put("role", "user").put("content", prompt))
                 val payloadBytes = JSONObject()
-                    .put("model", config.model)
+                    .put("model", cfg.model)
                     .put("messages", messages)
                     .put("max_tokens", maxTokens)
                     .put("stream", true)
                     .toString()
                     .toByteArray(StandardCharsets.UTF_8)
-                val endpointUrl = URL(config.chatCompletionsUrl())
+                val endpointUrl = URL(cfg.chatCompletionsUrl())
 
                 var attempt = 0
                 while (true) {
@@ -385,7 +413,7 @@ internal class CloudLlmEngine(
                             readTimeout = readTimeoutMs
                             doOutput = true
                             setFixedLengthStreamingMode(payloadBytes.size)
-                            setRequestProperty("Authorization", "Bearer ${config.apiKey}")
+                            setRequestProperty("Authorization", "Bearer ${cfg.apiKey}")
                             setRequestProperty("Content-Type", "application/json")
                             setRequestProperty("Accept", "text/event-stream")
                             setRequestProperty("Connection", "keep-alive")
@@ -418,7 +446,7 @@ internal class CloudLlmEngine(
                                 delay(RETRY_BACKOFF_MS * attempt)
                                 continue
                             }
-                            throw IllegalStateException(httpFailureMessage(httpStatus, errorBody))
+                            throw CloudHttpException(httpStatus, httpFailureMessage(cfg, httpStatus, errorBody))
                         }
 
                         BufferedReader(
@@ -563,7 +591,7 @@ internal class CloudLlmEngine(
         return out.toByteArray()
     }
 
-    private fun httpFailureMessage(status: Int, body: ByteArray?): String {
+    private fun httpFailureMessage(config: CloudApiConfig, status: Int, body: ByteArray?): String {
         val parts = mutableListOf("Cloud API gagal (HTTP $status): ${mapHttpError(status)}")
         if (status in DETAIL_STATUSES) {
             extractProviderDetail(body, config.apiKey)?.let { parts += "Pesan provider: $it" }
@@ -588,6 +616,9 @@ internal class CloudLlmEngine(
     }
 
     companion object {
+        /** Statuses that mean "this model is unavailable right now", worth trying the fallback model for. */
+        val FALLBACK_STATUSES = setOf(402, 404, 429, 500, 502, 503, 504)
+
         const val CONNECT_TIMEOUT_MS = 20_000
         const val READ_TIMEOUT_MS = 120_000
         const val MAX_RETRIES = 2

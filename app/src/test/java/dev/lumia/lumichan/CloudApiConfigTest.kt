@@ -91,4 +91,15 @@ class CloudApiConfigTest {
             config.copy(apiKey = "").validate()
         }
     }
+
+    @Test
+    fun fallbackModelIsTrimmedDroppedWhenSameAndBounded() {
+        val base = CloudApiConfig(CloudApiProvider.OPENAI, "https://api.openai.com/v1", "gpt-4o-mini", "k")
+        assertEquals("gpt-4o", base.copy(fallbackModel = " gpt-4o ").normalized().fallbackModel)
+        assertEquals("", base.copy(fallbackModel = " gpt-4o-mini ").normalized().fallbackModel)
+        assertEquals("", base.normalized().fallbackModel)
+        assertThrows(IllegalArgumentException::class.java) {
+            base.copy(fallbackModel = "x".repeat(201)).validate()
+        }
+    }
 }

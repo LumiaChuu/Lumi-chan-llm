@@ -18,8 +18,11 @@ data class CloudApiConfig(
     val baseUrl: String,
     val model: String,
     val apiKey: String,
+    /** Optional second model that is tried once when the main one is unavailable (404, quota, overload). */
+    val fallbackModel: String = "",
 ) {
     fun validate() {
+        require(fallbackModel.length <= 200) { "Nama model cadangan terlalu panjang." }
         require(apiKey.isNotBlank()) { "API key wajib diisi." }
         require(model.isNotBlank()) { "Nama model wajib diisi." }
         val normalized = baseUrl.trim().trimEnd('/')
@@ -45,7 +48,7 @@ data class CloudApiConfig(
     }
 
     override fun toString(): String =
-        "CloudApiConfig(provider=$provider, baseUrl=$baseUrl, model=$model, apiKey=[REDACTED])"
+        "CloudApiConfig(provider=$provider, baseUrl=$baseUrl, model=$model, fallbackModel=$fallbackModel, apiKey=[REDACTED])"
 
     fun normalized(): CloudApiConfig {
         val trimmedModel = model.trim()
@@ -65,6 +68,7 @@ data class CloudApiConfig(
             baseUrl = baseUrl.trim().trimEnd('/'),
             model = normalizedModel,
             apiKey = apiKey.trim(),
+            fallbackModel = fallbackModel.trim().takeUnless { it == normalizedModel }.orEmpty(),
         )
     }
 

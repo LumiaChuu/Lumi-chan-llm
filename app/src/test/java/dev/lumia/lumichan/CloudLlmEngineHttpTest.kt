@@ -299,6 +299,57 @@ class CloudLlmEngineHttpTest {
         }
     }
 
+    @Test
+    fun fallbackModelIsUsedOnceWhenPrimaryFails() = runBlocking {
+        withServer { server ->
+            server.enqueue(MockResponse().setResponseCode(404).setBody("no such model"))
+            server.enqueue(sseResponse(SSE_HELLO))
+            val cfg = config(server).copy(fallbackModel = "backup-model")
+            val cloudEngine = engine(server, cfg)
+            var seen: Triple<String, String, Int>? = null
+            cloudEngine.onFallback = { from, to, status -> seen = Triple(from, to, status) }
+            assertEquals(listOf("Halo"), cloudEngine.generate("prompt", 32).toList())
+            val first = requireNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            val second = requireNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            assertEquals("custom-test-model", JSONObject(first.body.readUtf8()).getString("model"))
+            assertEquals("backup-model", JSONObject(second.body.readUtf8()).getString("model"))
+            assertEquals(Triple("custom-test-model", "backup-model", 404), seen)
+        }
+    }
+
+    @Test
+    fun fallbackIsNotUsedForAuthErrorsOrWhenUnset() = runBlocking {
+        withServer { server ->
+            server.enqueue(MockResponse().setResponseCode(401).setBody("bad key"))
+            val cfg = config(server).copy(fallbackModel = "backup-model")
+            val error = runCatching { engine(server, cfg).generate("prompt", 32).toList() }.exceptionOrNull()
+            assertNotNull(error)
+            assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            assertEquals(null, server.takeRequest(100, TimeUnit.MILLISECONDS))
+        }
+        withServer { server ->
+            server.enqueue(MockResponse().setResponseCode(404).setBody("no such model"))
+            val error = runCatching { engine(server).generate("prompt", 32).toList() }.exceptionOrNull()
+            assertNotNull(error)
+            assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            assertEquals(null, server.takeRequest(100, TimeUnit.MILLISECONDS))
+        }
+    }
+
+    @Test
+    fun fallbackFailureSurfacesTheFallbackError() = runBlocking {
+        withServer { server ->
+            server.enqueue(MockResponse().setResponseCode(404).setBody("x"))
+            server.enqueue(MockResponse().setResponseCode(404).setBody("y"))
+            val cfg = config(server).copy(fallbackModel = "backup-model")
+            val error = runCatching { engine(server, cfg).generate("prompt", 32).toList() }.exceptionOrNull()
+            assertNotNull(error)
+            assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+            assertEquals(null, server.takeRequest(100, TimeUnit.MILLISECONDS))
+        }
+    }
+
     private suspend fun withServer(block: suspend (MockWebServer) -> Unit) {
         MockWebServer().use { server ->
             server.start()

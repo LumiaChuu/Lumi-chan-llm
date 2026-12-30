@@ -11,6 +11,8 @@ Cloud mode is optional and disabled until the user configures it. Local GGUF inf
 
 Model IDs and base URLs are editable in the **API** dialog. Defaults can change as providers retire models; enter the current model ID supplied by the provider if a default is rejected.
 
+**Fallback model (optional).** If the primary model fails with 402/404/429/5xx before any text streams, Lumi retries once with the "Model cadangan" ID. Auth errors (401/403) and bad requests never trigger it.
+
 OpenRouter model IDs use the `publisher/model` form. For example, NVIDIA Nemotron 3 Ultra (free) uses `nvidia/nemotron-3-ultra-550b-a55b:free`. When loading an existing OpenRouter profile, Lumi migrates the known legacy typo `nvidia_nemotron-3-ultra-550b-a55b:free` to that canonical ID. Other model IDs and providers are left unchanged.
 
 ## Configuration and storage
