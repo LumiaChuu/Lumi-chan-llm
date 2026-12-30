@@ -532,7 +532,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                     LumiAvatar(
                         size = 46.dp,
                         ringColor = moodTint(state.mood),
-                        expression = state.avatarState.expression,
+                        expression = state.displayExpression(),
                         animated = true,
                         speaking = state.isGenerating,
                     )
@@ -745,7 +745,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        LumiAvatar(size = 36.dp, ringColor = moodTint(state.mood), expression = state.avatarState.expression)
+                        LumiAvatar(size = 36.dp, ringColor = moodTint(state.mood), expression = state.displayExpression())
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -1987,6 +1987,9 @@ private fun CloudApiDialog(
     var model by remember(state.cloudModel, provider) {
         mutableStateOf(if (provider == state.cloudProvider) state.cloudModel else provider.defaultModel)
     }
+    var fallbackModel by remember(state.cloudFallbackModel, provider) {
+        mutableStateOf(if (provider == state.cloudProvider) state.cloudFallbackModel else "")
+    }
     var baseUrl by remember(state.cloudBaseUrl, provider) {
         mutableStateOf(if (provider == state.cloudProvider) state.cloudBaseUrl else provider.defaultBaseUrl)
     }
@@ -2041,6 +2044,20 @@ private fun CloudApiDialog(
                     value = model,
                     onValueChange = { model = it },
                     label = { Text("Model ID") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    enabled = !blocked,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Pink,
+                        unfocusedBorderColor = LumiBorder,
+                        cursorColor = AccentDeep,
+                    ),
+                )
+                OutlinedTextField(
+                    value = fallbackModel,
+                    onValueChange = { fallbackModel = it },
+                    label = { Text("Model cadangan (opsional)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     enabled = !blocked,
@@ -2136,7 +2153,7 @@ private fun CloudApiDialog(
             }
         },
         confirmButton = {
-            val validBaseUrl = remember(provider, model, baseUrl) {
+            val validBaseUrl = remember(provider, model, baseUrl, fallbackModel) {
                 val trimmed = baseUrl.trim().trimEnd('/')
                 trimmed.isNotEmpty() && runCatching {
                     CloudApiConfig(
@@ -2144,6 +2161,7 @@ private fun CloudApiDialog(
                         baseUrl = trimmed,
                         model = model.trim().ifBlank { "placeholder" },
                         apiKey = "placeholder",
+                        fallbackModel = fallbackModel.trim(),
                     ).validate()
                 }.isSuccess
             }
@@ -2152,7 +2170,7 @@ private fun CloudApiDialog(
                     (apiKey.isNotBlank() || (state.cloudConfigured && provider == state.cloudProvider)) &&
                     model.isNotBlank() && validBaseUrl,
                 onClick = {
-                    onSave(CloudApiConfig(provider, baseUrl.trim(), model.trim(), apiKey.trim()))
+                    onSave(CloudApiConfig(provider, baseUrl.trim(), model.trim(), apiKey.trim(), fallbackModel.trim()))
                 },
             ) {
                 Text(
@@ -2171,3 +2189,10 @@ private fun CloudApiDialog(
         },
     )
 }
+
+private fun ChatUiState.displayExpression(): dev.lumia.lumichan.avatar.LumiAvatarExpression =
+    transientExpression ?: LumiDayRhythm.applyRhythm(
+        avatarState.expression,
+        System.currentTimeMillis(),
+        java.time.ZoneId.systemDefault(),
+    )

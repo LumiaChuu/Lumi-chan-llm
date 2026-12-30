@@ -37,6 +37,7 @@ internal class CloudApiKeyStore(context: Context) {
             .put("provider", normalized.provider.name)
             .put("baseUrl", normalized.baseUrl)
             .put("model", normalized.model)
+            .put("fallbackModel", normalized.fallbackModel)
             .put("apiKey", normalized.apiKey)
             .toString()
             .toByteArray(Charsets.UTF_8)
@@ -104,6 +105,7 @@ internal class CloudApiKeyStore(context: Context) {
             baseUrl = json.getString("baseUrl"),
             model = json.getString("model"),
             apiKey = json.getString("apiKey"),
+            fallbackModel = json.optString("fallbackModel", ""),
         ).normalized().also { it.validate() }
     } catch (_: Exception) {
         null

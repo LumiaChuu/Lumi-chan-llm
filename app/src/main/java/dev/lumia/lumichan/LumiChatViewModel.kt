@@ -16,6 +16,7 @@ import dev.lumia.lumichan.data.ModelStorage
 import dev.lumia.lumichan.data.lumiDataStore
 import dev.lumia.lumichan.gguf.GgufValidator
 import dev.lumia.lumichan.gguf.ModelMemoryGuard
+import dev.lumia.lumichan.avatar.LumiAvatarExpression
 import dev.lumia.lumichan.avatar.LumiAvatarExpressionMapper
 import dev.lumia.lumichan.avatar.LumiAvatarSemanticState
 import kotlinx.coroutines.CancellationException
@@ -24,6 +25,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,6 +77,9 @@ data class ChatUiState(
     val useCloudApi: Boolean = false,
     val cloudProvider: CloudApiProvider = CloudApiProvider.OPENAI,
     val cloudModel: String = CloudApiProvider.OPENAI.defaultModel,
+    val cloudFallbackModel: String = "",
+    /** Short-lived expression (confused/surprised) that overrides the mood face. */
+    val transientExpression: LumiAvatarExpression? = null,
     val cloudBaseUrl: String = CloudApiProvider.OPENAI.defaultBaseUrl,
 ) {
     /** Derived presentation state; never persisted separately from the source mood. */
@@ -377,6 +382,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         val cloudMetricsRef = AtomicReference<CloudLlmEngine.CloudMetrics?>(null)
         if (snapshot.useCloudApi && engine is CloudLlmEngine) {
             engine.onMetrics = { metrics -> cloudMetricsRef.set(metrics) }
+            engine.onFallback = { from, to, status ->
+                _uiState.update { it.copy(status = "Model utama $from gagal (HTTP $status), memakai cadangan $to", statusIsError = false) }
+            }
         }
         if (engine == null || !snapshot.isModelReady) {
             appendLocalMessages(
@@ -449,6 +457,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     behavior = _uiState.value.behaviorState,
                     personality = _uiState.value.personality,
                     relationship = relationshipProfile,
+                    rhythm = LumiDayRhythm.instruction(System.currentTimeMillis(), java.time.ZoneId.systemDefault()),
                 )
                 val contextualPrompt = when {
                     snapshot.useCloudApi ->
@@ -491,6 +500,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 throw e
             } catch (e: Exception) {
                 flushPending()
+                flashExpression(LumiAvatarExpression.CONFUSED)
                 if (!snapshot.useCloudApi) runtimeLoaded = false
                 val message = e.message ?: e.javaClass.simpleName
                 LumiDiagnostics.record(appContext, "Inference failed", error = e)
@@ -585,6 +595,17 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 }
                 _uiState.update { it.copy(isGenerating = false) }
             }
+        }
+    }
+
+    private var flashJob: Job? = null
+
+    private fun flashExpression(expression: LumiAvatarExpression, millis: Long = LumiDayRhythm.FLASH_MILLIS) {
+        flashJob?.cancel()
+        _uiState.update { it.copy(transientExpression = expression) }
+        flashJob = viewModelScope.launch {
+            delay(millis)
+            _uiState.update { it.copy(transientExpression = null) }
         }
     }
 
@@ -784,6 +805,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             }
             is LumiCommand.ReminderClarification -> {
                 val replyMsg = command.question
+                flashExpression(LumiAvatarExpression.CONFUSED)
                 val statusMsg = "Lumi butuh waktu pengingat"
                 _uiState.update { state ->
                     state.copy(
@@ -1283,6 +1305,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         useCloudApi = true,
                         cloudProvider = normalized.provider,
                         cloudModel = normalized.model,
+                        cloudFallbackModel = normalized.fallbackModel,
                         cloudBaseUrl = normalized.baseUrl,
                         isModelReady = true,
                         modelName = normalized.model,
@@ -2509,6 +2532,11 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             )
         }
         stateLoaded = true
+        if (restoredMessages.any { it.fromUser } &&
+            LumiDayRhythm.isLongAbsence(startup.initiative.lastChatAtMillis, nowMillis)
+        ) {
+            flashExpression(LumiAvatarExpression.SURPRISED)
+        }
         runCatching { withContext(Dispatchers.IO) { LumiMorningScheduler.rescheduleStored(appContext) } }
             .onFailure { LumiDiagnostics.record(appContext, "Morning summary schedule failed", error = it) }
         if (initiativeStorageHealthy) {
@@ -2594,6 +2622,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 useCloudApi = useCloud,
                 cloudProvider = cloudConfig?.provider ?: CloudApiProvider.OPENAI,
                 cloudModel = cloudConfig?.model ?: CloudApiProvider.OPENAI.defaultModel,
+                cloudFallbackModel = cloudConfig?.fallbackModel ?: "",
                 cloudBaseUrl = cloudConfig?.baseUrl ?: CloudApiProvider.OPENAI.defaultBaseUrl,
             )
         }
