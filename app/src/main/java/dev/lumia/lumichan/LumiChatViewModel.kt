@@ -372,6 +372,23 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
+        val fun1 = LumiFunCommands.handle(
+            prompt,
+            now,
+            java.time.ZoneId.systemDefault(),
+            kotlin.random.Random.nextInt(3),
+        )
+        if (fun1 != null) {
+            recordInitiativeTurn(prompt, now)
+            when (val change = fun1.nickname) {
+                is LumiFunCommands.NicknameChange.Set -> { nickname = change.name; LumiNicknameStore.save(appContext, change.name) }
+                LumiFunCommands.NicknameChange.Clear -> { nickname = null; LumiNicknameStore.save(appContext, null) }
+                null -> Unit
+            }
+            fun1.expression?.let { flashExpression(it, 5_000L) }
+            viewModelScope.launch { finishLocalReply(prompt, fun1.reply, fun1.status) }
+            return
+        }
         val command = LumiCommandParser.parse(prompt, now)
         if (command != null) {
             recordInitiativeTurn(prompt, now)
@@ -676,7 +693,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         val device = runCatching {
             LumiAwarenessProvider.build(appContext, _uiState.value.awareness, now, zone, nightOwl)
         }.getOrNull()
-        return LumiDayRhythm.instruction(now, zone) + (device?.let { "\n\n$it" } ?: "")
+        return LumiDayRhythm.instruction(now, zone) +
+            (device?.let { "\n\n$it" } ?: "") +
+            (LumiNicknameStore.hint(nickname)?.let { "\n\n<panggilan>\n$it\n</panggilan>" } ?: "")
     }
 
     fun setAwareness(battery: Boolean? = null, calendar: Boolean? = null, weather: Boolean? = null) {
@@ -731,6 +750,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             )
         }
     }
+
+    private var nickname: String? = LumiNicknameStore.load(appContext)
 
     private var pokeCount = 0
     private var lastPokeAt = 0L
