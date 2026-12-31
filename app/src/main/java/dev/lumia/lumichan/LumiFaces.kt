@@ -8,9 +8,9 @@ import dev.lumia.lumichan.avatar.LumiAvatarExpression
 internal fun faceResFor(expression: LumiAvatarExpression): Int = when (expression) {
     LumiAvatarExpression.NEUTRAL -> R.drawable.lumi_waifu_bust
     LumiAvatarExpression.HAPPY -> R.drawable.lumi_happy
-    LumiAvatarExpression.EXCITED -> R.drawable.lumi_happy
+    LumiAvatarExpression.EXCITED -> R.drawable.lumi_face_excited
     LumiAvatarExpression.SHY -> R.drawable.lumi_face_shy
-    LumiAvatarExpression.LAUGHING -> R.drawable.lumi_happy
+    LumiAvatarExpression.LAUGHING -> R.drawable.lumi_face_laughing
     LumiAvatarExpression.SAD -> R.drawable.lumi_sad
     LumiAvatarExpression.THINKING -> R.drawable.lumi_face_thinking
     LumiAvatarExpression.CONFUSED -> R.drawable.lumi_face_confused
