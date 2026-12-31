@@ -43,7 +43,7 @@ class ModelMemoryGuardTest {
         )
         assertNotNull(reason)
         assertEquals(true, reason!!.contains("cukup besar"))
-        assertEquals(true, reason.contains("Cloud API"))
+        assertEquals(true, reason.contains("1.5B"))
     }
 
     @Test
