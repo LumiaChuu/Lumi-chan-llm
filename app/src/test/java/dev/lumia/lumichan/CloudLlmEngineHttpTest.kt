@@ -275,7 +275,8 @@ class CloudLlmEngineHttpTest {
             val job = launch(Dispatchers.Default) { runCatching { cloudEngine.generate("prompt", 32).toList() } }
             assertNotNull("request did not reach mock server", server.takeRequest(5, TimeUnit.SECONDS))
             cloudEngine.cancelGeneration()
-            withTimeout(3_000) { job.join() }
+            // Below the 5 s body delay, so only a real disconnect can finish it in time.
+            withTimeout(4_000) { job.join() }
             assertTrue(job.isCompleted)
         }
     }

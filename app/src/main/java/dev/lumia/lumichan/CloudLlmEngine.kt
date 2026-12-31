@@ -20,7 +20,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.EmptyCoroutineContext
 
 internal sealed interface CloudSseEvent {
     data object Ignore : CloudSseEvent
@@ -544,11 +543,19 @@ internal class CloudLlmEngine(
         }
     }
 
+    /**
+     * Disconnects off the calling thread. HttpURLConnection.disconnect() can be a no-op when it lands while the
+     * response stream is still being set up, which would leave a cancelled request blocked in a read until the
+     * server speaks, so it is repeated a few times shortly afterwards (disconnecting twice is harmless).
+     */
     private fun disconnectAsync(connection: HttpURLConnection?) {
         if (connection == null) return
-        Dispatchers.IO.dispatch(EmptyCoroutineContext, Runnable {
-            runCatching { connection.disconnect() }
-        })
+        disconnectScope.launch {
+            repeat(DISCONNECT_ATTEMPTS) { attempt ->
+                if (attempt > 0) delay(DISCONNECT_RETRY_MS)
+                runCatching { connection.disconnect() }
+            }
+        }
     }
 
     private fun emitMetrics(
@@ -615,7 +622,13 @@ internal class CloudLlmEngine(
         else -> "Kesalahan jaringan/proxy (HTTP $status)"
     }
 
+    private val disconnectScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
+    )
+
     companion object {
+        private const val DISCONNECT_ATTEMPTS = 4
+        private const val DISCONNECT_RETRY_MS = 250L
         /** Statuses that mean "this model is unavailable right now", worth trying the fallback model for. */
         val FALLBACK_STATUSES = setOf(402, 404, 429, 500, 502, 503, 504)
 
