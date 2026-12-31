@@ -13,10 +13,10 @@ on:
         type: boolean
         default: false
       release_tag:
-        description: "New release tag; must be unused and match versionName in app/build.gradle.kts (for example v0.8.1)"
+        description: "New release tag; must be unused and match versionName in app/build.gradle.kts (for example v0.18.4)"
         required: false
         type: string
-        default: "v0.8.1"
+        default: "v0.18.4"
 
 permissions:
   contents: read
