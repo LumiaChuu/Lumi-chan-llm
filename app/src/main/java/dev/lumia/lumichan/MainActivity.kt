@@ -1026,7 +1026,11 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                             horizontalArrangement = Arrangement.Start,
                             verticalAlignment = Alignment.Bottom,
                         ) {
-                            LumiAvatar(size = 34.dp)
+                            LumiAvatar(
+                                size = 34.dp,
+                                ringColor = moodTint(state.mood),
+                                expression = state.displayExpression(),
+                            )
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f, fill = false)) {
                                 Text(
