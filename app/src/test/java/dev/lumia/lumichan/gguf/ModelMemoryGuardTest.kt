@@ -15,7 +15,7 @@ class ModelMemoryGuardTest {
     @Test
     fun allowsQwen35FourBOnEightGbDevice() {
         assertNull(
-            ModelMemoryGuard.rejectReason(
+            ModelMemoryGuard.warningReason(
                 modelSizeBytes = 2707513696L,
                 totalRamBytes = totalRam8Gb,
                 availableRamBytes = 3200L * mib,
@@ -26,7 +26,7 @@ class ModelMemoryGuardTest {
     @Test
     fun allowsGemma3FourBOnEightGbDevice() {
         assertNull(
-            ModelMemoryGuard.rejectReason(
+            ModelMemoryGuard.warningReason(
                 modelSizeBytes = 2829699008L,
                 totalRamBytes = totalRam8Gb,
                 availableRamBytes = 3200L * mib,
@@ -35,20 +35,20 @@ class ModelMemoryGuardTest {
     }
 
     @Test
-    fun rejectsSevenBModelOnEightGbDevice() {
-        val reason = ModelMemoryGuard.rejectReason(
+    fun warnsAboutSevenBModelOnEightGbDevice() {
+        val reason = ModelMemoryGuard.warningReason(
             modelSizeBytes = 4081005728L,
             totalRamBytes = totalRam8Gb,
             availableRamBytes = 4500L * mib,
         )
         assertNotNull(reason)
-        assertEquals(true, reason!!.contains("terlalu besar"))
+        assertEquals(true, reason!!.contains("cukup besar"))
         assertEquals(true, reason.contains("Cloud API"))
     }
 
     @Test
-    fun rejectsLoadWhenAvailableRamIsLow() {
-        val reason = ModelMemoryGuard.rejectReason(
+    fun warnsWhenAvailableRamIsLow() {
+        val reason = ModelMemoryGuard.warningReason(
             modelSizeBytes = 1500L * mib,
             totalRamBytes = totalRam8Gb,
             availableRamBytes = 700L * mib,
@@ -59,7 +59,7 @@ class ModelMemoryGuardTest {
     @Test
     fun allowsSmallModelWhenAvailableRamIsJustEnough() {
         assertNull(
-            ModelMemoryGuard.rejectReason(
+            ModelMemoryGuard.warningReason(
                 modelSizeBytes = 1024L * mib,
                 totalRamBytes = totalRam8Gb,
                 availableRamBytes = ModelMemoryGuard.MIN_AVAILABLE_RAM_BYTES,
@@ -70,8 +70,8 @@ class ModelMemoryGuardTest {
     @Test
     fun allowsModelUpToFortyFivePercentOfTotalRam() {
         val limit = totalRam8Gb * 45L / 100L
-        assertNull(ModelMemoryGuard.rejectReason(limit, totalRam8Gb, 2L * gib))
-        assertNotNull(ModelMemoryGuard.rejectReason(limit + 1L, totalRam8Gb, 2L * gib))
+        assertNull(ModelMemoryGuard.warningReason(limit, totalRam8Gb, 2L * gib))
+        assertNotNull(ModelMemoryGuard.warningReason(limit + 1L, totalRam8Gb, 2L * gib))
     }
 
     @Test

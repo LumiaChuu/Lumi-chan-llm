@@ -79,6 +79,8 @@ data class ChatUiState(
     val cloudModel: String = CloudApiProvider.OPENAI.defaultModel,
     val cloudFallbackModel: String = "",
     val closeness: Int = 0,
+    /** Heads-up shown when the loaded model is large for this phone; it never blocks loading. */
+    val modelWarning: String? = null,
     val awareness: AwarenessPrefs = AwarenessPrefs(),
     val focusRemainingSeconds: Int = 0,
     val focusMinutes: Int = 0,
@@ -2971,15 +2973,10 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         val modelFile = File(path)
         val preflightError = withContext(Dispatchers.IO) {
             if (!modelFile.isFile) return@withContext IOException("File model tidak ditemukan.")
-            modelMemoryError(modelFile.length())?.let { reason ->
-                val error = IOException(reason)
-                LumiDiagnostics.record(
-                    appContext,
-                    "Model load blocked by memory guard",
-                    error = error,
-                    modelFile = modelFile,
-                )
-                return@withContext error
+            val warning = modelMemoryError(modelFile.length())
+            _uiState.update { it.copy(modelWarning = warning) }
+            if (warning != null) {
+                LumiDiagnostics.record(appContext, "Large model load (warning only): $warning", modelFile = modelFile)
             }
             null
         }
@@ -3034,7 +3031,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             ?: return null
         val memoryInfo = ActivityManager.MemoryInfo()
         activityManager.getMemoryInfo(memoryInfo)
-        return ModelMemoryGuard.rejectReason(
+        return ModelMemoryGuard.warningReason(
             modelSizeBytes = modelSizeBytes,
             totalRamBytes = memoryInfo.totalMem,
             availableRamBytes = memoryInfo.availMem,
@@ -3049,7 +3046,6 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         val temporary = storage.tempFileFor(destination)
 
         if (declaredSize != null && declaredSize > 0L) {
-            modelMemoryError(declaredSize)?.let { throw IOException(it) }
             val usable = storage.freeSpaceBytes()
             if (declaredSize + FREE_SPACE_MARGIN_BYTES > usable) {
                 throw IOException(

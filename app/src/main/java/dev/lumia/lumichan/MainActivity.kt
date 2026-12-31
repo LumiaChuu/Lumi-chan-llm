@@ -892,6 +892,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         }
                     }
 
+                    state.modelWarning?.let { Text(it, color = Muted, fontSize = 11.sp) }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
