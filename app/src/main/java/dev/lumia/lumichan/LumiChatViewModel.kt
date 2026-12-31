@@ -96,7 +96,8 @@ data class ChatUiState(
 
 internal const val MAX_GENERATION_TOKENS = 512
 private const val MEMORY_MILESTONE_PREFIX = "memory-"
-private const val IMPORT_BUFFER_BYTES = 128 * 1024
+private const val IMPORT_BUFFER_BYTES = 1024 * 1024
+private const val FAST_IMPORT_CHUNK_BYTES = 16L * 1024 * 1024
 private const val FREE_SPACE_MARGIN_BYTES = 64L * 1024 * 1024
 private const val STREAM_UI_THROTTLE_MS = 40L
 
@@ -3057,24 +3058,51 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         try {
             var copied = 0L
             var lastPercent = -1
-            val buffer = ByteArray(IMPORT_BUFFER_BYTES)
-            val inputStream = resolver.openInputStream(uri)
-                ?: throw IOException("Tidak dapat membuka file yang dipilih.")
-            inputStream.use { input ->
-                temporary.outputStream().use { output ->
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        copied += read
-                        if (declaredSize != null && declaredSize > 0L) {
-                            val percent = ((copied * 100L) / declaredSize).toInt().coerceIn(0, 100)
-                            if (percent != lastPercent && (percent % 2 == 0 || percent == 100)) {
-                                lastPercent = percent
-                                val progress = percent / 100f
-                                _uiState.update { it.copy(importProgress = progress) }
+            val onProgress = { total: Long ->
+                if (declaredSize != null && declaredSize > 0L) {
+                    val percent = ((total * 100L) / declaredSize).toInt().coerceIn(0, 100)
+                    if (percent != lastPercent && (percent % 2 == 0 || percent == 100)) {
+                        lastPercent = percent
+                        _uiState.update { it.copy(importProgress = percent / 100f) }
+                    }
+                }
+            }
+            // Fast path: copy file-descriptor to file-descriptor in large chunks (no per-128 KB read through the
+            // content provider). Falls back to a plain stream copy when the provider has no descriptor.
+            val pfd = runCatching { resolver.openFileDescriptor(uri, "r") }.getOrNull()
+            if (pfd != null) {
+                pfd.use { descriptor ->
+                    java.io.FileInputStream(descriptor.fileDescriptor).channel.use { source ->
+                        java.io.FileOutputStream(temporary).channel.use { target ->
+                            val size = source.size()
+                            var position = 0L
+                            if (size > 0L) {
+                                while (position < size) {
+                                    currentCoroutineContext().ensureActive()
+                                    val n = source.transferTo(position, minOf(FAST_IMPORT_CHUNK_BYTES, size - position), target)
+                                    if (n <= 0L) break
+                                    position += n
+                                    copied = position
+                                    onProgress(copied)
+                                }
                             }
+                        }
+                    }
+                }
+            }
+            if (copied == 0L) {
+                val buffer = ByteArray(IMPORT_BUFFER_BYTES)
+                val inputStream = resolver.openInputStream(uri)
+                    ?: throw IOException("Tidak dapat membuka file yang dipilih.")
+                inputStream.use { input ->
+                    temporary.outputStream().use { output ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            copied += read
+                            onProgress(copied)
                         }
                     }
                 }
