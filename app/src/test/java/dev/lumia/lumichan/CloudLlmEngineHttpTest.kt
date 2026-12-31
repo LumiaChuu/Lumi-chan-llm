@@ -270,12 +270,13 @@ class CloudLlmEngineHttpTest {
         withServer { server ->
             // Send headers immediately, then hold the SSE body open so cancellation
             // exercises disconnecting a request blocked while reading its response.
-            server.enqueue(sseResponse(SSE_HELLO).setBodyDelay(5, TimeUnit.SECONDS))
+            server.enqueue(sseResponse(SSE_HELLO).setBodyDelay(30, TimeUnit.SECONDS))
             val cloudEngine = engine(server)
             val job = launch(Dispatchers.Default) { runCatching { cloudEngine.generate("prompt", 32).toList() } }
             assertNotNull("request did not reach mock server", server.takeRequest(5, TimeUnit.SECONDS))
             cloudEngine.cancelGeneration()
-            withTimeout(3_000) { job.join() }
+            // Far below the 30 s body delay (so only a real disconnect can finish it) yet generous for loaded CI runners.
+            withTimeout(15_000) { job.join() }
             assertTrue(job.isCompleted)
         }
     }
