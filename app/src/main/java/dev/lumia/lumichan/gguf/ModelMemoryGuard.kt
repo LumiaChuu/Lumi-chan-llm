@@ -3,8 +3,11 @@ package dev.lumia.lumichan.gguf
 import java.util.Locale
 
 /**
- * Prevents the native runtime from being asked to load a GGUF that cannot fit
- * safely in the device's RAM.
+ * Warns (never blocks) when a GGUF is large for the device's RAM.
+ *
+ * Earlier versions refused such loads. The owner asked for the size limit to be removed, so the load always proceeds
+ * and this only produces a heads-up: the weights are mmapped, so a big model may still run, just slower, and the
+ * system may close the app if memory runs out.
  *
  * The patched Android llama.cpp binding mmaps weights and uses a Q8_0 KV cache,
  * so its anonymous overhead is small, but the working set still needs to hold
@@ -19,11 +22,11 @@ object ModelMemoryGuard {
     const val MIN_AVAILABLE_RAM_BYTES = 900L * 1024L * 1024L
 
     /**
-     * Returns a user-facing reason when [modelSizeBytes] must not be loaded, or
-     * null when it may proceed. Sizes are compared against [totalRamBytes] and
+     * Returns a user-facing warning when [modelSizeBytes] is large for this device, or
+     * null when there is nothing to warn about. Loading always proceeds. Sizes are compared against [totalRamBytes] and
      * [availableRamBytes] from Android's [android.app.ActivityManager.MemoryInfo].
      */
-    fun rejectReason(
+    fun warningReason(
         modelSizeBytes: Long,
         totalRamBytes: Long,
         availableRamBytes: Long,
@@ -32,13 +35,14 @@ object ModelMemoryGuard {
         if (totalRamBytes > 0L) {
             val maxModelBytes = totalRamBytes * MAX_MODEL_PERCENT_OF_TOTAL_RAM / PERCENT_DENOMINATOR
             if (modelSizeBytes > maxModelBytes) {
-                return "Model ${formatBytes(modelSizeBytes)} terlalu besar untuk RAM " +
-                    "${formatBytes(totalRamBytes)}. Gunakan model GGUF 1.5B–3B Q4 atau beralih ke Cloud API."
+                return "Model ${formatBytes(modelSizeBytes)} cukup besar untuk RAM " +
+                    "${formatBytes(totalRamBytes)}: bisa lambat dan aplikasi mungkin ditutup sistem. " +
+                    "Tutup aplikasi lain; kalau sering macet, coba model 1.5B–3B Q4."
             }
         }
         if (availableRamBytes in 1 until MIN_AVAILABLE_RAM_BYTES) {
-            return "RAM tersedia hanya ${formatBytes(availableRamBytes)}. " +
-                "Tutup aplikasi lain untuk membebaskan memori, lalu coba lagi."
+            return "RAM tersedia hanya ${formatBytes(availableRamBytes)}; " +
+                "tutup aplikasi lain agar model lebih lancar."
         }
         return null
     }

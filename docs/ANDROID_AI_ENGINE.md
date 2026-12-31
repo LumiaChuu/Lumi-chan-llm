@@ -75,7 +75,7 @@ Local model inference works offline after model files are imported through Andro
 ## App state and packaging notes
 
 - `LumiChatViewModel` keeps UI state in a `StateFlow` and is the only caller of `LocalLlmEngine`. `MainActivity` contains composables only.
-- Imported models live in `filesDir/models`. Imports are streamed to `<name>.gguf.part` with progress/cancellation, validated by `GgufValidator` (magic, version 1..3, non-zero tensor and metadata counts), memory-guarded, then renamed.
+- Imported models live in `filesDir/models`. Imports are streamed to `<name>.gguf.part` with progress/cancellation, validated by `GgufValidator` (magic, version 1..3, non-zero tensor and metadata counts), size-checked (a large model only produces a warning, it is never blocked), then renamed.
 - The native binding uses a 4096-token context with a Q8_0 KV cache, 256-token batches, and mmap-backed weights without extra weight-copy buffers.
 - The active model path and system prompt are persisted with DataStore and restored on launch. Visible chat history is persisted encrypted by `LumiChatHistoryStore` (see `docs/LUMI_CHAT_HISTORY.md`); because the native llama.cpp KV cache is not serialized across restarts, recent turns are rehydrated on the next prompt via `LumiConversationContextBuilder`.
 - The upstream `InferenceEngine` is a process-wide singleton and its `destroy()` permanently cancels the binding's internal scope. The app therefore never calls `destroy()`; it switches models with `unloadModel()` + `loadModel()`.
