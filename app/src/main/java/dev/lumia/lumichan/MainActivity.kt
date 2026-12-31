@@ -336,7 +336,7 @@ private fun LumiAvatar(
         action = 0f
         sway = 0f
     }
-    val shown = if (blinking && motionAllowed) LumiAvatarExpression.HAPPY else expression
+    val shownResource = if (blinking && motionAllowed) R.drawable.lumi_waifu_bust_blink else faceResFor(expression)
     val scale = LumiAvatarMotion.scale(breath, talk, speaking)
     val lift = LumiAvatarMotion.lift(talk, speaking)
     val pop = remember { androidx.compose.animation.core.Animatable(1f) }
@@ -351,7 +351,7 @@ private fun LumiAvatar(
     }
     val motion = LumiAvatarMotion.offset(expression, action, sway, speaking)
     androidx.compose.animation.Crossfade(
-        targetState = shown,
+        targetState = shownResource,
         animationSpec = tween(if (motionAllowed) 90 else 0),
         label = "lumi-face",
         modifier = modifier
@@ -368,7 +368,7 @@ private fun LumiAvatar(
             .border(2.dp, ringColor, CircleShape),
     ) { face ->
         Image(
-            painter = painterResource(faceResFor(face)),
+            painter = painterResource(face),
             contentDescription = "Avatar Lumi-chan",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
