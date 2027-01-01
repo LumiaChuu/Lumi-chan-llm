@@ -21,7 +21,7 @@ Android-first local AI companion with an optional, explicitly configured cloud A
 - Streamed reasoning-filter guards so explicit reasoning markers are not shown in chat
 - Privacy-conscious diagnostics log (device/memory/error metadata only, never chat text, memories, prompts, or API keys) with export through the document picker
 - llama.cpp Android binding pinned via the project fork (`LumiaChuu/llama.cpp`) with a mobile memory patch (no extra CPU weight-copy buffers, 4096 context, Q8_0 KV cache, 256-token batches)
-- RAM preflight guard rejects oversized GGUF files (for example 7B Q4 on an 8 GB phone) with a clear message before the native loader can OOM/force-close
+- RAM preflight only **warns** about large GGUF files (for example 7B Q4 on an 8 GB phone); loading is never blocked, so big models may be slow or get the app closed by Android
 - Legacy native-library packaging (`extractNativeLibs=true`) verified in CI so GGML CPU backends can be loaded with `dlopen()`
 - Unit tests run in CI
 
@@ -146,6 +146,16 @@ APKs are distributed **only through GitHub Releases**. The **Android build** wor
 **Manual:** open **Actions → Android build → Run workflow**, enable `publish_release`, and enter the tag (for example `v0.8.1` or `v0.8.1-rc1`). The tag must match `versionName`, and the run fails if the tag or release already exists; the workflow never overwrites a tag or release.
 
 For every Release the workflow rebuilds the debug APK from the tested commit, checks that native libraries are extracted, creates the Release with `app-debug.apk`, `SHA256SUMS` and `build-info.txt`, then downloads the published APK and re-verifies its SHA-256. The APK is signed with the committed public debug key so updates install over each other. Pull requests only build and test.
+
+## Model suggestions for a 7–8 GB phone
+
+The engine is text-only (no image input), so pick plain **Instruct** GGUF files (not VL, not Thinking) in **Q4_K_M**, about 2–2.5 GB for a 3–4B model. Models with newer architectures may fail to load if the pinned llama.cpp does not support them yet. Uncensored/abliterated community models that fit:
+
+- Qwen3-4B abliterated (mlabonne), e.g. `bartowski/mlabonne_Qwen3-4B-abliterated-GGUF`
+- Gemma-3-4B-it abliterated (huihui-ai), look for a GGUF conversion
+- Qwen3-4B-Instruct-Uncensored (n0ctyx)
+
+These are third-party models; their behavior and licenses are the model authors' responsibility.
 
 ## Docs
 
