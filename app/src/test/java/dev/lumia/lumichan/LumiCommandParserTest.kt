@@ -151,6 +151,29 @@ class LumiCommandParserTest {
     }
 
     @Test
+    fun parsesMapSearchAndNavigationRequests() {
+        assertEquals(LumiCommand.MapSearch("Monas", navigate = false), parse("buka maps ke Monas"))
+        assertEquals(LumiCommand.MapSearch("Stasiun Depok Baru", navigate = true), parse("navigasi ke Stasiun Depok Baru"))
+        assertEquals(LumiCommand.MapSearch("Bandung", navigate = true), parse("rute ke Bandung"))
+    }
+
+    @Test
+    fun parsesEmailDraftWithoutSendingIt() {
+        assertEquals(
+            LumiCommand.EmailDraft(
+                address = "test@example.com",
+                subject = "Halo",
+                body = "Apa kabar?",
+            ),
+            parse("buat email ke test@example.com subjek Halo isi Apa kabar?"),
+        )
+        assertEquals(
+            LumiCommand.EmailDraft("test@example.com", "", ""),
+            parse("buat email ke test@example.com"),
+        )
+    }
+
+    @Test
     fun conversationalTextIsNotTreatedAsACommand() {
         assertNull(parse("halo Lumi, apa kabar hari ini?"))
         assertNull(parse("ceritakan dong tentang dirimu"))
