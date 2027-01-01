@@ -19,7 +19,7 @@ internal data class LumiAgentProposal(
 )
 
 internal object LumiAgentProtocol {
-    const val MODEL_INSTRUCTIONS = """
+    val MODEL_INSTRUCTIONS = """
         You may request one supported Android action only when it directly helps fulfill the user's request.
         Never claim an action was completed before the user approves it and Android reports success.
         To propose an action, append exactly one final marker with compact JSON:
