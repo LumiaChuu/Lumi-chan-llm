@@ -49,6 +49,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Stop
@@ -424,6 +426,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var cloudApiOpen by remember { mutableStateOf(false) }
     var personalityOpen by remember { mutableStateOf(false) }
     var discardHistoryConfirm by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -624,6 +627,15 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                                 trackColor = Track,
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = { historyOpen = true },
+                        enabled = !state.isBusy && !state.isGenerating,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(Color.White.copy(alpha = 0.78f), CircleShape),
+                    ) {
+                        Icon(Icons.Default.History, contentDescription = "Riwayat chat", tint = AccentDeep)
                     }
                     IconButton(
                         onClick = {
@@ -1100,6 +1112,16 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         }
     }
 
+    if (historyOpen) {
+        ChatHistoryDialog(
+            sessions = state.chatSessions,
+            onOpen = { sessionId -> historyOpen = false; viewModel.openChatSession(sessionId) },
+            onPin = viewModel::togglePinChatSession,
+            onDelete = viewModel::deleteChatSession,
+            onDismiss = { historyOpen = false },
+        )
+    }
+
     if (modelsOpen) {
         ModelsDialog(
             state = state,
@@ -1245,6 +1267,86 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             onDismiss = { remindersOpen = false },
         )
     }
+}
+
+
+@Composable
+private fun ChatHistoryDialog(
+    sessions: List<LumiChatSession>,
+    onOpen: (String) -> Unit,
+    onPin: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(sessions, query) {
+        sessions.filter { it.title.contains(query.trim(), ignoreCase = true) }
+            .sortedWith(compareByDescending<LumiChatSession> { it.pinned }.thenByDescending { it.updatedAt })
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = TextDark,
+        textContentColor = TextDark,
+        shape = RoundedCornerShape(26.dp),
+        title = { Text("Riwayat percakapan", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Cari percakapan") },
+                    placeholder = { Text("Judul atau kata kunci judul") },
+                )
+                if (filtered.isEmpty()) {
+                    Text(
+                        if (sessions.isEmpty()) "Belum ada percakapan tersimpan. Chat akan muncul di sini setelah ada pesan." else "Tidak ada percakapan yang cocok.",
+                        color = Muted,
+                        fontSize = 13.sp,
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 390.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        filtered.forEach { session ->
+                            Surface(
+                                color = Color.White.copy(alpha = 0.76f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, LumiBorder),
+                                modifier = Modifier.fillMaxWidth().clickable { onOpen(session.id) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(session.title, color = TextDark, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            "${session.messages.size} pesan · ${java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(session.updatedAt))}",
+                                            color = Muted,
+                                            fontSize = 10.sp,
+                                        )
+                                    }
+                                    IconButton(onClick = { onPin(session.id) }) {
+                                        Icon(Icons.Default.PushPin, contentDescription = if (session.pinned) "Lepas pin" else "Sematkan", tint = if (session.pinned) Accent else Muted)
+                                    }
+                                    IconButton(onClick = { onDelete(session.id) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Hapus percakapan", tint = Muted)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Tutup") }
+        },
+    )
 }
 
 @Composable
