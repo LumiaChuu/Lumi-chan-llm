@@ -80,7 +80,7 @@ internal class LumiChatArchiveStore(context: Context) {
                     }
                     val messagesJson = item.optJSONArray("messages")
                         ?: throw IOException("Pesan sesi arsip ke-$index tidak valid.")
-                    val messages = buildList {
+                    val messages = boundMessages(buildList {
                         for (messageIndex in 0 until messagesJson.length()) {
                             val message = messagesJson.optJSONObject(messageIndex)
                                 ?: throw IOException("Pesan arsip tidak valid.")
@@ -89,8 +89,8 @@ internal class LumiChatArchiveStore(context: Context) {
                             if (messageId.isBlank() || text.isBlank()) throw IOException("Pesan arsip kosong.")
                             add(ChatMessage(messageId, text.take(MAX_MESSAGE_CHARS), message.optBoolean("fromUser")))
                         }
-                    }.takeLast(MAX_MESSAGES)
-                    add(LumiChatSession(id, title.take(MAX_TITLE_CHARS), updatedAt, messages, item.optBoolean("pinned")))
+                    })
+                    add(LumiChatSession(id, title.take(MAX_TITLE_CHARS), updatedAt, messages, item.optBoolean("pinned"))
                 }
             }.sortedWith(compareByDescending<LumiChatSession> { it.pinned }.thenByDescending { it.updatedAt })
                 .take(MAX_SESSIONS)
@@ -101,9 +101,9 @@ internal class LumiChatArchiveStore(context: Context) {
 
     private fun saveInternal(sessions: List<LumiChatSession>) {
         val array = JSONArray()
-        sessions.sortedByDescending { it.updatedAt }.take(MAX_SESSIONS).forEach { session ->
+        sessions.sortedWith(compareByDescending<LumiChatSession> { it.pinned }.thenByDescending { it.updatedAt }).take(MAX_SESSIONS).forEach { session ->
             val messages = JSONArray()
-            session.messages.takeLast(MAX_MESSAGES).forEach { message ->
+            boundMessages(session.messages).forEach { message ->
                 messages.put(
                     JSONObject()
                         .put("id", message.id)
@@ -142,6 +142,24 @@ internal class LumiChatArchiveStore(context: Context) {
         }
     }
 
+    private fun boundMessages(messages: List<ChatMessage>): List<ChatMessage> {
+        var remainingChars = MAX_TOTAL_CHARS
+        val bounded = ArrayList<ChatMessage>(MAX_MESSAGES)
+        messages.asReversed()
+            .asSequence()
+            .filter { it.text.isNotBlank() }
+            .take(MAX_MESSAGES)
+            .forEach { message ->
+                if (remainingChars <= 0) return@forEach
+                val text = message.text.takeLast(minOf(message.text.length, MAX_MESSAGE_CHARS, remainingChars))
+                if (text.isNotBlank()) {
+                    bounded += message.copy(text = text)
+                    remainingChars -= text.length
+                }
+            }
+        return bounded.asReversed()
+    }
+
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
@@ -172,6 +190,7 @@ internal class LumiChatArchiveStore(context: Context) {
         const val MAX_SESSIONS = 100
         const val MAX_MESSAGES = 80
         const val MAX_MESSAGE_CHARS = 4_000
+        const val MAX_TOTAL_CHARS = 32_000
         const val MAX_TITLE_CHARS = 80
         val MAGIC = byteArrayOf(0x4c, 0x55, 0x4d, 0x49, 0x41, 0x52, 0x30, 0x31)
     }
