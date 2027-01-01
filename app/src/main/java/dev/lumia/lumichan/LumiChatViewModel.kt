@@ -452,6 +452,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             var rawPieces = 0
             var visibleChars = 0
             var generationSucceeded = false
+            var proposedAgentAction: LumiAgentAction? = null
 
             fun flushPending() {
                 if (pendingVisible.isEmpty()) return
@@ -501,7 +502,6 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 }
                 val responseFilter = LumiResponseFilter()
                 val fullResponse = StringBuilder()
-                var proposedAgentAction: LumiAgentAction? = null
                 promptChars = contextualPrompt.length
                 inferenceStartElapsedMs = SystemClock.elapsedRealtime()
                 preparationMs = inferenceStartElapsedMs - requestStartElapsedMs
