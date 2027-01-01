@@ -19,6 +19,21 @@ internal data class LumiAgentProposal(
 )
 
 internal object LumiAgentProtocol {
+    const val MODEL_INSTRUCTIONS = """
+        You may request one supported Android action only when it directly helps fulfill the user's request.
+        Never claim an action was completed before the user approves it and Android reports success.
+        To propose an action, append exactly one final marker with compact JSON:
+        <lumi_action>{"tool":"web_search","query":"..."}</lumi_action>
+        Allowed tools and fields:
+        - web_search: query
+        - open_app: app
+        - map_search: place
+        - navigate: place
+        - email_draft: to, subject, body (draft only; never send)
+        - set_timer: seconds (1..86400), optional label
+        - save_note: text
+        Do not invent tools, permissions, or results. If an action is unnecessary, answer normally without a marker.
+    """.trimIndent()
     private const val OPEN = "<lumi_action>"
     private const val CLOSE = "</lumi_action>"
     private const val MAX_ARGUMENT_CHARS = 500
