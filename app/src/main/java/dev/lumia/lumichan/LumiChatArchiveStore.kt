@@ -66,7 +66,7 @@ internal class LumiChatArchiveStore(context: Context) {
         } catch (error: Exception) {
             throw IOException("Arsip chat tidak dapat didekripsi.", error)
         }
-        try {
+        return try {
             val array = JSONArray(plain.toString(Charsets.UTF_8))
             buildList {
                 for (index in 0 until array.length()) {
