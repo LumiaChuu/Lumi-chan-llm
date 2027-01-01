@@ -61,6 +61,7 @@ data class ChatUiState(
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     val messages: List<ChatMessage> = listOf(greetingMessage()),
     val chatSessions: List<LumiChatSession> = emptyList(),
+    val chatArchiveRecoveryError: String? = null,
     val historyRecoveryRequired: Boolean = false,
     val historyRecoveryError: String? = null,
     val models: List<ModelEntry> = emptyList(),
@@ -255,6 +256,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private val chatHistoryStore = LumiChatHistoryStore(appContext)
     private val chatArchiveStore = LumiChatArchiveStore(appContext)
     private var activeChatSessionId: String = UUID.randomUUID().toString()
+    @Volatile private var chatArchiveHealthy: Boolean = true
     private val cloudApiKeyStore = CloudApiKeyStore(appContext)
     private val reminderStore = LumiReminderStore(appContext)
     private val noteStore = LumiNoteStore(appContext)
@@ -2669,9 +2671,12 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         } else {
             loadedReminders
         }
+        var archiveRecoveryError: String? = null
         val archivedSessions = try {
             withContext(Dispatchers.IO) { chatArchiveStore.load() }
         } catch (error: Exception) {
+            chatArchiveHealthy = false
+            archiveRecoveryError = error.message ?: error.javaClass.simpleName
             LumiDiagnostics.record(appContext, "Chat archive load failed", error = error)
             emptyList()
         }
@@ -2680,6 +2685,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 memories = savedMemories,
                 chatSessions = archivedSessions,
+                chatArchiveRecoveryError = archiveRecoveryError,
                 messages = when {
                     historyRecoveryError != null -> emptyList()
                     restoredMessages.isEmpty() -> listOf(greetingMessage())
@@ -2902,7 +2908,14 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 if (messages.any { it.fromUser }) {
                     val session = sessionFrom(messages, activeChatSessionId)
                     val updated = (_uiState.value.chatSessions.filterNot { it.id == session.id } + session)
-                    chatArchiveStore.save(updated)
+                    if (!chatArchiveHealthy) return@withLock
+                    try {
+                        chatArchiveStore.save(updated)
+                    } catch (error: Exception) {
+                        chatArchiveHealthy = false
+                        _uiState.update { it.copy(chatArchiveRecoveryError = error.message ?: "Arsip chat gagal disimpan.") }
+                        throw error
+                    }
                     _uiState.update { it.copy(chatSessions = updated.sortedByDescending(LumiChatSession::updatedAt)) }
                 }
             }
@@ -2929,6 +2942,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun archiveCurrentConversation(): Boolean {
+        if (!chatArchiveHealthy) return false
         val messages = _uiState.value.messages
         if (messages.none { it.fromUser }) return true
         return try {
@@ -2942,6 +2956,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            chatArchiveHealthy = false
+            _uiState.update { it.copy(chatArchiveRecoveryError = error.message ?: "Arsip chat gagal disimpan.") }
             LumiDiagnostics.record(appContext, "Chat archive save failed", error = error)
             false
         }
@@ -2992,7 +3008,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private fun itIsCloudMode(): Boolean = _uiState.value.useCloudApi
 
     fun deleteChatSession(sessionId: String) {
-        if (_uiState.value.isBusy || _uiState.value.isGenerating || sessionId == activeChatSessionId) return
+        if (!chatArchiveHealthy || _uiState.value.isBusy || _uiState.value.isGenerating || sessionId == activeChatSessionId) return
         viewModelScope.launch {
             try {
                 val updated = _uiState.value.chatSessions.filterNot { it.id == sessionId }
@@ -3008,7 +3024,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun togglePinChatSession(sessionId: String) {
-        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        if (!chatArchiveHealthy || _uiState.value.isBusy || _uiState.value.isGenerating) return
         viewModelScope.launch {
             try {
                 val updated = _uiState.value.chatSessions.map {
