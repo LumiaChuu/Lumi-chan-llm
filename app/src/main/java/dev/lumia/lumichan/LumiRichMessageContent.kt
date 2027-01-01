@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -154,43 +154,38 @@ private fun LumiCodeWindow(
     }
 
     if (expanded) {
-        AlertDialog(
+        Dialog(
             onDismissRequest = { expanded = false },
-            containerColor = codeSurface,
-            titleContentColor = Color.White,
-            textContentColor = Color.White,
-            title = {
-                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text(language.uppercase(), color = Color(0xFFB7A8E8), fontSize = 12.sp)
-                    TextButton(onClick = { clipboard.setText(AnnotatedString(code)) }) {
-                        Text("Salin kode", color = Color.White)
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(color = codeSurface, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxSize().padding(8.dp)) {
+                Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("CODE WORKSPACE", color = Color(0xFF9D8CDA), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(language.uppercase(), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("$lineCount baris · ${code.length} karakter", color = Color(0xFF9AA0B2), fontSize = 11.sp)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { clipboard.setText(AnnotatedString(code)) }) { Text("Salin", color = Color.White) }
+                            TextButton(onClick = { expanded = false }) { Text("Tutup", color = Color(0xFFE4DDFB)) }
+                        }
+                    }
+                    Surface(color = Color(0xFF202330), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().horizontalScroll(rememberScrollState()).verticalScroll(rememberScrollState()).padding(14.dp)) {
+                            Text(
+                                text = highlightedCode,
+                                color = Color(0xFFE6E8F0),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
-            },
-            text = {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 220.dp, max = 560.dp)
-                        .horizontalScroll(rememberScrollState())
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Text(
-                        text = highlightedCode,
-                        color = Color(0xFFE6E8F0),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                        softWrap = false,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { expanded = false }) {
-                    Text("Tutup", color = Color.White)
-                }
-            },
-        )
+            }
+        }
     }
 }
 
