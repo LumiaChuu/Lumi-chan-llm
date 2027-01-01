@@ -90,7 +90,7 @@ internal class LumiChatArchiveStore(context: Context) {
                             add(ChatMessage(messageId, text.take(MAX_MESSAGE_CHARS), message.optBoolean("fromUser")))
                         }
                     })
-                    add(LumiChatSession(id, title.take(MAX_TITLE_CHARS), updatedAt, messages, item.optBoolean("pinned"))
+                    add(LumiChatSession(id, title.take(MAX_TITLE_CHARS), updatedAt, messages, item.optBoolean("pinned")))
                 }
             }.sortedWith(compareByDescending<LumiChatSession> { it.pinned }.thenByDescending { it.updatedAt })
                 .take(MAX_SESSIONS)
