@@ -62,6 +62,7 @@ data class ChatUiState(
     val messages: List<ChatMessage> = listOf(greetingMessage()),
     val chatSessions: List<LumiChatSession> = emptyList(),
     val chatArchiveRecoveryError: String? = null,
+    val pendingAgentAction: LumiAgentAction? = null,
     val historyRecoveryRequired: Boolean = false,
     val historyRecoveryError: String? = null,
     val models: List<ModelEntry> = emptyList(),
@@ -490,18 +491,22 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     relationship = relationshipProfile,
                     rhythm = rhythmAndDeviceContext(),
                 )
+                val agentEnabledPrompt = memoryContextPrompt + "\n\n" + LumiAgentProtocol.MODEL_INSTRUCTIONS
                 val contextualPrompt = when {
                     snapshot.useCloudApi ->
-                        LumiConversationContextBuilder.buildUserPrompt(previousMessages, memoryContextPrompt)
+                        LumiConversationContextBuilder.buildUserPrompt(previousMessages, agentEnabledPrompt)
                     restoreHistoryOnNextPrompt ->
-                        LumiConversationContextBuilder.buildUserPrompt(previousMessages, memoryContextPrompt)
-                    else -> memoryContextPrompt
+                        LumiConversationContextBuilder.buildUserPrompt(previousMessages, agentEnabledPrompt)
+                    else -> agentEnabledPrompt
                 }
                 val responseFilter = LumiResponseFilter()
+                val fullResponse = StringBuilder()
+                var proposedAgentAction: LumiAgentAction? = null
                 promptChars = contextualPrompt.length
                 inferenceStartElapsedMs = SystemClock.elapsedRealtime()
                 preparationMs = inferenceStartElapsedMs - requestStartElapsedMs
                 engine.generate(contextualPrompt, MAX_GENERATION_TOKENS).collect { token ->
+                    fullResponse.append(token)
                     rawPieces++
                     val nowMs = SystemClock.elapsedRealtime()
                     if (firstRawTokenElapsedMs == 0L) firstRawTokenElapsedMs = nowMs
@@ -514,12 +519,24 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 }
-                val trailingText = responseFilter.finish()
-                if (trailingText.isNotEmpty()) {
-                    visibleChars += trailingText.length
-                    pendingVisible.append(trailingText)
+                val proposal = LumiAgentProtocol.parseResponse(fullResponse.toString())
+                proposedAgentAction = proposal.action
+                if (proposal.action != null) {
+                    val cleaned = LumiResponseFilter.sanitizeComplete(proposal.visibleText)
+                    _uiState.update { state ->
+                        state.copy(messages = state.messages.map { item ->
+                            if (item.id == assistantId) item.copy(text = cleaned.ifBlank { "Aku menyiapkan tindakan untukmu. Periksa detailnya sebelum menyetujui." }) else item
+                        })
+                    }
+                    pendingVisible.clear()
+                } else {
+                    val trailingText = responseFilter.finish()
+                    if (trailingText.isNotEmpty()) {
+                        visibleChars += trailingText.length
+                        pendingVisible.append(trailingText)
+                    }
+                    flushPending()
                 }
-                flushPending()
                 generationSucceeded = true
                 if (!snapshot.useCloudApi) hasGeneratedSinceModelLoad = true
                 restoreHistoryOnNextPrompt = false
@@ -551,6 +568,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 flushPending()
                 _uiState.update { state ->
                     state.copy(
+                        pendingAgentAction = proposedAgentAction ?: state.pendingAgentAction,
+                        status = if (proposedAgentAction != null) "Agent mengusulkan tindakan · menunggu persetujuan" else state.status,
+                        statusIsError = if (proposedAgentAction != null) false else state.statusIsError,
                         messages = state.messages.filterNot { message ->
                             ChatSessionPolicy.shouldRemoveAssistantPlaceholder(
                                 messageId = message.id,
@@ -837,6 +857,30 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update { it.copy(status = "Gagal menghapus catatan", statusIsError = true) }
             }
         }
+    }
+
+    fun approvePendingAgentAction() {
+        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        val action = _uiState.value.pendingAgentAction ?: return
+        _uiState.update { it.copy(pendingAgentAction = null) }
+        handleCommand("Aksi agent disetujui: ${action.description}", action.command)
+    }
+
+    fun rejectPendingAgentAction() {
+        val action = _uiState.value.pendingAgentAction ?: return
+        _uiState.update { state ->
+            state.copy(
+                pendingAgentAction = null,
+                messages = state.messages + ChatMessage(
+                    UUID.randomUUID().toString(),
+                    "Aksi dibatalkan: ${action.title}. Aku tidak menjalankan apa pun.",
+                    fromUser = false,
+                ),
+                status = "Aksi agent dibatalkan",
+                statusIsError = false,
+            )
+        }
+        viewModelScope.launch { saveChatHistory() }
     }
 
     private fun handleCommand(prompt: String, command: LumiCommand) {
