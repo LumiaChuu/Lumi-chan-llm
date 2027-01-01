@@ -1414,9 +1414,11 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 val effectiveConfig = if (config.apiKey.isBlank()) {
-                    val existing = cloudConfig
-                    require(existing != null && existing.provider == config.provider) {
-                        "Masukkan API key untuk provider yang dipilih."
+                    val existing = withContext(Dispatchers.IO) {
+                        cloudApiKeyStore.load(config.provider)
+                    } ?: cloudConfig?.takeIf { it.provider == config.provider }
+                    require(existing != null) {
+                        "Belum ada API key tersimpan untuk ${config.provider.displayName}. Masukkan API key sekali untuk menyimpan profil ini."
                     }
                     config.copy(apiKey = existing.apiKey)
                 } else {
@@ -1426,7 +1428,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 normalized.validate()
                 withContext(Dispatchers.IO) {
                     cloudApiKeyStore.save(normalized)
-                    val readBack = cloudApiKeyStore.load()
+                    val readBack = cloudApiKeyStore.load(normalized.provider)
                     check(readBack == normalized) { "API key gagal dibaca ulang setelah disimpan." }
                 }
                 cloudConfig = normalized
