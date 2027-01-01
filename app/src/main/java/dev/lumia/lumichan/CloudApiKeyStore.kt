@@ -33,12 +33,22 @@ internal class CloudApiKeyStore(context: Context) {
     fun save(config: CloudApiConfig) {
         val normalized = config.normalized()
         normalized.validate()
+        val profiles = loadAll().toMutableMap()
+        profiles[normalized.provider] = normalized
         val payload = JSONObject()
-            .put("provider", normalized.provider.name)
-            .put("baseUrl", normalized.baseUrl)
-            .put("model", normalized.model)
-            .put("fallbackModel", normalized.fallbackModel)
-            .put("apiKey", normalized.apiKey)
+            .put("activeProvider", normalized.provider.name)
+            .put("profiles", JSONArray().apply {
+                profiles.values.forEach { profile ->
+                    put(
+                        JSONObject()
+                            .put("provider", profile.provider.name)
+                            .put("baseUrl", profile.baseUrl)
+                            .put("model", profile.model)
+                            .put("fallbackModel", profile.fallbackModel)
+                            .put("apiKey", profile.apiKey),
+                    )
+                }
+            })
             .toString()
             .toByteArray(Charsets.UTF_8)
 
@@ -57,7 +67,7 @@ internal class CloudApiKeyStore(context: Context) {
         editor.putString(FALLBACK_PROFILE, fallback)
         check(editor.commit()) { "Profil API tidak dapat disimpan." }
 
-        val verified = load()
+        val verified = load(normalized.provider)
         check(verified == normalized) {
             val detail = primaryFailure?.let { " (${it.javaClass.simpleName})" }.orEmpty()
             "Profil API gagal diverifikasi setelah disimpan$detail."
@@ -66,25 +76,72 @@ internal class CloudApiKeyStore(context: Context) {
 
     @Synchronized
     fun load(): CloudApiConfig? {
+        val stored = loadStored() ?: return null
+        return stored.profiles[stored.activeProvider] ?: stored.profiles.values.firstOrNull()
+    }
+
+    /** Returns the saved profile for one provider without exposing its key to UI state. */
+    @Synchronized
+    fun load(provider: CloudApiProvider): CloudApiConfig? = loadStored()?.profiles?.get(provider)
+
+    @Synchronized
+    fun loadAll(): Map<CloudApiProvider, CloudApiConfig> = loadStored()?.profiles.orEmpty()
+
+    private fun loadStored(): StoredProfiles? {
         val primaryEncoded = preferences.getString(ENCRYPTED_PROFILE, null)
         val fallbackEncoded = preferences.getString(FALLBACK_PROFILE, null)
         if (primaryEncoded == null && fallbackEncoded == null) return null
         if (primaryEncoded != null) {
-            val primary = runCatching {
-                parseConfig(decryptWithKeystore(primaryEncoded))
-            }.getOrNull()
+            val primary = runCatching { parseProfiles(decryptWithKeystore(primaryEncoded)) }.getOrNull()
             if (primary != null) return primary
         }
         if (fallbackEncoded != null) {
-            val fallback = runCatching {
-                parseConfig(decryptWithFallbackKey(fallbackEncoded))
-            }.getOrNull()
+            val fallback = runCatching { parseProfiles(decryptWithFallbackKey(fallbackEncoded)) }.getOrNull()
             if (fallback != null) return fallback
         }
-        // Distinguish "no profile saved" from "saved profile exists but cannot
-        // be decrypted/parsed". Returning null here would make startup look
-        // unconfigured and a later save would overwrite the stored profile.
         throw IOException("Profil API tersimpan tidak dapat dibaca; data lama dipertahankan.")
+    }
+
+    @Synchronized
+    fun clear(provider: CloudApiProvider) {
+        val existing = loadStored() ?: return
+        val remaining = existing.profiles - provider
+        if (remaining.isEmpty()) {
+            clear()
+            return
+        }
+        val nextActive = existing.activeProvider.takeIf { it != provider && remaining.containsKey(it) }
+            ?: remaining.keys.first()
+        saveProfiles(remaining, nextActive)
+    }
+
+    private fun saveProfiles(
+        profiles: Map<CloudApiProvider, CloudApiConfig>,
+        activeProvider: CloudApiProvider,
+    ) {
+        val payload = JSONObject()
+            .put("activeProvider", activeProvider.name)
+            .put("profiles", JSONArray().apply {
+                profiles.values.forEach { profile ->
+                    put(
+                        JSONObject()
+                            .put("provider", profile.provider.name)
+                            .put("baseUrl", profile.baseUrl)
+                            .put("model", profile.model)
+                            .put("fallbackModel", profile.fallbackModel)
+                            .put("apiKey", profile.apiKey),
+                    )
+                }
+            })
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        val fallback = encryptWithFallbackKey(payload)
+        val primary = runCatching { encryptWithKeystore(payload) }.getOrNull()
+        val editor = preferences.edit()
+        if (primary != null) editor.putString(ENCRYPTED_PROFILE, primary)
+        else editor.remove(ENCRYPTED_PROFILE)
+        editor.putString(FALLBACK_PROFILE, fallback)
+        check(editor.commit()) { "Profil API tidak dapat disimpan." }
     }
 
     @Synchronized
@@ -98,15 +155,42 @@ internal class CloudApiKeyStore(context: Context) {
         ) { "Profil API tidak dapat dihapus dari penyimpanan." }
     }
 
-    private fun parseConfig(bytes: ByteArray): CloudApiConfig? = try {
+    private data class StoredProfiles(
+        val activeProvider: CloudApiProvider,
+        val profiles: Map<CloudApiProvider, CloudApiConfig>,
+    )
+
+    /** Reads both the legacy single-profile format and the current multi-profile format. */
+    private fun parseProfiles(bytes: ByteArray): StoredProfiles? = try {
         val json = JSONObject(String(bytes, Charsets.UTF_8))
-        CloudApiConfig(
-            provider = CloudApiProvider.fromId(json.getString("provider")),
-            baseUrl = json.getString("baseUrl"),
-            model = json.getString("model"),
-            apiKey = json.getString("apiKey"),
-            fallbackModel = json.optString("fallbackModel", ""),
-        ).normalized().also { it.validate() }
+        val profiles = LinkedHashMap<CloudApiProvider, CloudApiConfig>()
+        val array = json.optJSONArray("profiles")
+        if (array != null) {
+            for (index in 0 until array.length()) {
+                val item = array.getJSONObject(index)
+                val config = CloudApiConfig(
+                    provider = CloudApiProvider.fromId(item.getString("provider")),
+                    baseUrl = item.getString("baseUrl"),
+                    model = item.getString("model"),
+                    apiKey = item.getString("apiKey"),
+                    fallbackModel = item.optString("fallbackModel", ""),
+                ).normalized().also { it.validate() }
+                profiles[config.provider] = config
+            }
+            if (profiles.isEmpty()) return null
+            val active = CloudApiProvider.fromId(json.optString("activeProvider", profiles.keys.first().name))
+            StoredProfiles(active.takeIf { profiles.containsKey(it) } ?: profiles.keys.first(), profiles)
+        } else {
+            // One-time migration from the original encrypted single-profile payload.
+            val config = CloudApiConfig(
+                provider = CloudApiProvider.fromId(json.getString("provider")),
+                baseUrl = json.getString("baseUrl"),
+                model = json.getString("model"),
+                apiKey = json.getString("apiKey"),
+                fallbackModel = json.optString("fallbackModel", ""),
+            ).normalized().also { it.validate() }
+            StoredProfiles(config.provider, mapOf(config.provider to config))
+        }
     } catch (_: Exception) {
         null
     }
