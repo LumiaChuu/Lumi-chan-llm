@@ -291,13 +291,27 @@ jobs:
           RELEASE_TAG: ${{ steps.release_metadata.outputs.tag }}
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_TAG" \
-            app/build/outputs/apk/debug/app-debug.apk \
-            app/build/outputs/apk/debug/SHA256SUMS \
-            app/build/outputs/apk/debug/build-info.txt \
-            --target "$GITHUB_SHA" \
-            --title "Lumi-chan $RELEASE_TAG" \
-            --generate-notes
+          ASSETS=(
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/SHA256SUMS
+            app/build/outputs/apk/debug/build-info.txt
+          )
+          # GitHub occasionally answers 5xx. Retry a few times; if an earlier attempt already created the release,
+          # upload the assets to it (same tag, same files) instead of creating another one.
+          for attempt in 1 2 3 4; do
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              if gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber; then exit 0; fi
+            else
+              if gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
+                --target "$GITHUB_SHA" \
+                --title "Lumi-chan $RELEASE_TAG" \
+                --generate-notes; then exit 0; fi
+            fi
+            echo "::warning::Release attempt $attempt failed; retrying."
+            sleep $((attempt * 20))
+          done
+          echo "::error::Could not create the GitHub Release after 4 attempts."
+          exit 1
 
       - name: Download Release assets and verify published APK
         env:
