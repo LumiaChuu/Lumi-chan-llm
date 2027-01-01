@@ -2894,6 +2894,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 }
                 val messages = _uiState.value.messages
                 chatHistoryStore.save(messages)
+                messages.firstOrNull { it.fromUser }?.let { activeChatSessionId = it.id }
                 if (messages.any { it.fromUser }) {
                     val session = sessionFrom(messages, activeChatSessionId)
                     val updated = (_uiState.value.chatSessions.filterNot { it.id == session.id } + session)
