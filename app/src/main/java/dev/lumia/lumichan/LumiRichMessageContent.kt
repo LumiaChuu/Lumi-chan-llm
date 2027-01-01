@@ -174,7 +174,7 @@ private fun LumiCodeWindow(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Text(
-                        text = numberedCode,
+                        text = highlightedCode,
                         color = Color(0xFFE6E8F0),
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
@@ -207,7 +207,7 @@ private fun highlightCode(source: String): AnnotatedString = buildAnnotatedStrin
         val token = match.value
         val color = when {
             token.startsWith("//") || token.startsWith("#") -> Color(0xFF8FBC8F)
-            token.startsWith("\\\"") || token.startsWith("'") -> Color(0xFFE6B673)
+            token.startsWith("\"") || token.startsWith("'") -> Color(0xFFE6B673)
             token.firstOrNull()?.isDigit() == true -> Color(0xFFB9A0F5)
             token in keywords -> Color(0xFF83B9F5)
             else -> Color(0xFFE6E8F0)
