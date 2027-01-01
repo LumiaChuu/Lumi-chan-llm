@@ -1609,9 +1609,13 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteCloudApiConfig() {
         if (_uiState.value.isBusy || _uiState.value.isGenerating || _uiState.value.cloudApiSaving) return
+        val providerToDelete = _uiState.value.cloudProvider
         viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) { cloudApiKeyStore.clear() }
+            val hasOtherProfiles = try {
+                withContext(Dispatchers.IO) {
+                    cloudApiKeyStore.clear(providerToDelete)
+                    cloudApiKeyStore.loadAll().isNotEmpty()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1638,13 +1642,13 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             if (localPath == null) {
                 _uiState.update {
                     it.copy(
-                        cloudConfigured = false,
+                        cloudConfigured = hasOtherProfiles,
                         cloudApiError = null,
                         cloudApiSaving = false,
                         useCloudApi = false,
                         isModelReady = false,
                         modelName = null,
-                        status = "API dihapus · pilih model lokal",
+                        status = if (hasOtherProfiles) "Profil ${providerToDelete.displayName} dihapus · pilih provider cloud lain" else "Semua profil cloud dihapus · pilih model lokal",
                         statusIsError = false,
                     )
                 }
@@ -1652,12 +1656,12 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             }
             _uiState.update {
                 it.copy(
-                    cloudConfigured = false,
+                    cloudConfigured = hasOtherProfiles,
                     cloudApiError = null,
                     cloudApiSaving = false,
                     useCloudApi = false,
                     isBusy = true,
-                    status = "API dihapus · memuat ulang model lokal…",
+                    status = if (hasOtherProfiles) "Profil ${providerToDelete.displayName} dihapus · kembali ke mode lokal" else "Semua profil cloud dihapus · memuat ulang model lokal…",
                     statusIsError = false,
                 )
             }
@@ -1670,7 +1674,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         isBusy = false,
                         isModelReady = true,
                         modelName = File(localPath).name,
-                        status = "API dihapus · kembali ke mode lokal",
+                        status = if (hasOtherProfiles) "Profil dihapus · kembali ke mode lokal, provider lain masih tersimpan" else "Semua profil cloud dihapus · kembali ke mode lokal",
                         statusIsError = false,
                     )
                 }
@@ -1679,7 +1683,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         isBusy = false,
                         isModelReady = false,
-                        status = "API dihapus · model lokal gagal dimuat: ${error.message ?: error.javaClass.simpleName}",
+                        status = "Profil cloud dihapus · model lokal gagal dimuat: ${error.message ?: error.javaClass.simpleName}",
                         statusIsError = true,
                     )
                 }
