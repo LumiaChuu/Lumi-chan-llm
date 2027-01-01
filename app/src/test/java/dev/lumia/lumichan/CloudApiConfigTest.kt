@@ -20,6 +20,10 @@ class CloudApiConfigTest {
             CloudApiProvider.GEMINI, CloudApiProvider.GEMINI.defaultBaseUrl,
             CloudApiProvider.GEMINI.defaultModel, "secret"
         ).chatCompletionsUrl())
+        assertEquals("https://api.groq.com/openai/v1/chat/completions", CloudApiConfig(
+            CloudApiProvider.GROQ, CloudApiProvider.GROQ.defaultBaseUrl,
+            CloudApiProvider.GROQ.defaultModel, "secret"
+        ).chatCompletionsUrl())
     }
 
     @Test

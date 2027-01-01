@@ -49,6 +49,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Stop
@@ -424,6 +426,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var cloudApiOpen by remember { mutableStateOf(false) }
     var personalityOpen by remember { mutableStateOf(false) }
     var discardHistoryConfirm by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -499,8 +502,8 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         }
     }
 
-    val canInteract = !state.isBusy && !state.isGenerating
-    val canType = !state.historyRecoveryRequired && !state.isBusy && !state.isGenerating
+    val canInteract = !state.isBusy && !state.isGenerating && state.pendingAgentAction == null
+    val canType = !state.historyRecoveryRequired && !state.isBusy && !state.isGenerating && state.pendingAgentAction == null
     val listState = rememberLazyListState()
 
     if (discardHistoryConfirm) {
@@ -526,6 +529,34 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             dismissButton = {
                 TextButton(onClick = { discardHistoryConfirm = false }) {
                     Text("Batal")
+                }
+            },
+        )
+    }
+
+    state.pendingAgentAction?.let { action ->
+        AlertDialog(
+            onDismissRequest = viewModel::rejectPendingAgentAction,
+            title = { Text("Persetujuan tindakan agent") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(action.title, color = AccentDeep, fontWeight = FontWeight.Bold)
+                    Text(action.description, color = TextDark)
+                    Text(
+                        "Lumi belum menjalankan tindakan ini. Tidak ada akses atau aksi yang dilakukan sebelum kamu menyetujui.",
+                        color = Muted,
+                        fontSize = 12.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::approvePendingAgentAction) {
+                    Text("Setujui & jalankan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::rejectPendingAgentAction) {
+                    Text("Tolak")
                 }
             },
         )
@@ -624,6 +655,15 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                                 trackColor = Track,
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = { historyOpen = true },
+                        enabled = !state.isBusy && !state.isGenerating,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(Color.White.copy(alpha = 0.78f), CircleShape),
+                    ) {
+                        Icon(Icons.Default.History, contentDescription = "Riwayat chat", tint = AccentDeep)
                     }
                     IconButton(
                         onClick = {
@@ -1100,6 +1140,17 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         }
     }
 
+    if (historyOpen) {
+        ChatHistoryDialog(
+            sessions = state.chatSessions,
+            archiveError = state.chatArchiveRecoveryError,
+            onOpen = { sessionId -> historyOpen = false; viewModel.openChatSession(sessionId) },
+            onPin = viewModel::togglePinChatSession,
+            onDelete = viewModel::deleteChatSession,
+            onDismiss = { historyOpen = false },
+        )
+    }
+
     if (modelsOpen) {
         ModelsDialog(
             state = state,
@@ -1245,6 +1296,94 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             onDismiss = { remindersOpen = false },
         )
     }
+}
+
+
+@Composable
+private fun ChatHistoryDialog(
+    sessions: List<LumiChatSession>,
+    archiveError: String?,
+    onOpen: (String) -> Unit,
+    onPin: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(sessions, query) {
+        sessions.filter { session ->
+            val term = query.trim()
+            term.isBlank() || session.title.contains(term, ignoreCase = true) ||
+                session.messages.any { it.text.contains(term, ignoreCase = true) }
+        }
+            .sortedWith(compareByDescending<LumiChatSession> { it.pinned }.thenByDescending { it.updatedAt })
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Panel,
+        titleContentColor = TextDark,
+        textContentColor = TextDark,
+        shape = RoundedCornerShape(26.dp),
+        title = { Text("Riwayat percakapan", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                archiveError?.let {
+                    Text("Arsip tidak dapat dibaca atau disimpan. Data lama tidak akan ditimpa. Detail: $it", color = Danger, fontSize = 11.sp)
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Cari percakapan") },
+                    placeholder = { Text("Judul atau kata kunci judul") },
+                )
+                if (filtered.isEmpty()) {
+                    Text(
+                        if (sessions.isEmpty()) "Belum ada percakapan tersimpan. Chat akan muncul di sini setelah ada pesan." else "Tidak ada percakapan yang cocok.",
+                        color = Muted,
+                        fontSize = 13.sp,
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 390.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        filtered.forEach { session ->
+                            Surface(
+                                color = Color.White.copy(alpha = 0.76f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, LumiBorder),
+                                modifier = Modifier.fillMaxWidth().clickable { onOpen(session.id) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(session.title, color = TextDark, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            "${session.messages.size} pesan · ${java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(session.updatedAt))}",
+                                            color = Muted,
+                                            fontSize = 10.sp,
+                                        )
+                                    }
+                                    IconButton(onClick = { onPin(session.id) }) {
+                                        Icon(Icons.Default.PushPin, contentDescription = if (session.pinned) "Lepas pin" else "Sematkan", tint = if (session.pinned) Accent else Muted)
+                                    }
+                                    IconButton(onClick = { onDelete(session.id) }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Hapus percakapan", tint = Muted)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Tutup") }
+        },
+    )
 }
 
 @Composable
@@ -2282,7 +2421,7 @@ private fun CloudApiDialog(
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
-                    label = { Text(if (state.cloudConfigured && provider == state.cloudProvider) "API key (kosongkan untuk memakai key tersimpan)" else "API key") },
+                    label = { Text("API key (kosongkan jika profil provider ini sudah tersimpan)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
@@ -2346,6 +2485,11 @@ private fun CloudApiDialog(
                 Text(
                     "Gemini menggunakan endpoint OpenAI-compatible Google. Custom API harus mendukung /chat/completions dan streaming SSE.",
                     color = Muted,
+                    fontSize = 11.sp,
+                )
+                Text(
+                    "Agar biaya tetap Rp0: gunakan kuota gratis Groq/Gemini, atau OpenRouter dengan Model ID berakhiran :free. Model berbayar dan model cadangan berbayar dapat menimbulkan biaya; kuota gratis dapat berubah.",
+                    color = AccentDeep,
                     fontSize = 11.sp,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

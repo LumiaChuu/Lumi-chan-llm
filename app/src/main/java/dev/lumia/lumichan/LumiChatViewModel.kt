@@ -60,6 +60,9 @@ data class ChatUiState(
     val importProgress: Float? = null,
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     val messages: List<ChatMessage> = listOf(greetingMessage()),
+    val chatSessions: List<LumiChatSession> = emptyList(),
+    val chatArchiveRecoveryError: String? = null,
+    val pendingAgentAction: LumiAgentAction? = null,
     val historyRecoveryRequired: Boolean = false,
     val historyRecoveryError: String? = null,
     val models: List<ModelEntry> = emptyList(),
@@ -252,6 +255,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private val storage = ModelStorage(appContext)
     private val memoryStore = LumiMemoryStore(appContext)
     private val chatHistoryStore = LumiChatHistoryStore(appContext)
+    private val chatArchiveStore = LumiChatArchiveStore(appContext)
+    private var activeChatSessionId: String = UUID.randomUUID().toString()
+    @Volatile private var chatArchiveHealthy: Boolean = true
     private val cloudApiKeyStore = CloudApiKeyStore(appContext)
     private val reminderStore = LumiReminderStore(appContext)
     private val noteStore = LumiNoteStore(appContext)
@@ -446,6 +452,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             var rawPieces = 0
             var visibleChars = 0
             var generationSucceeded = false
+            var proposedAgentAction: LumiAgentAction? = null
 
             fun flushPending() {
                 if (pendingVisible.isEmpty()) return
@@ -485,18 +492,21 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     relationship = relationshipProfile,
                     rhythm = rhythmAndDeviceContext(),
                 )
+                val agentEnabledPrompt = memoryContextPrompt + "\n\n" + LumiAgentProtocol.MODEL_INSTRUCTIONS
                 val contextualPrompt = when {
                     snapshot.useCloudApi ->
-                        LumiConversationContextBuilder.buildUserPrompt(previousMessages, memoryContextPrompt)
+                        LumiConversationContextBuilder.buildUserPrompt(previousMessages, agentEnabledPrompt)
                     restoreHistoryOnNextPrompt ->
-                        LumiConversationContextBuilder.buildUserPrompt(previousMessages, memoryContextPrompt)
-                    else -> memoryContextPrompt
+                        LumiConversationContextBuilder.buildUserPrompt(previousMessages, agentEnabledPrompt)
+                    else -> agentEnabledPrompt
                 }
                 val responseFilter = LumiResponseFilter()
+                val fullResponse = StringBuilder()
                 promptChars = contextualPrompt.length
                 inferenceStartElapsedMs = SystemClock.elapsedRealtime()
                 preparationMs = inferenceStartElapsedMs - requestStartElapsedMs
                 engine.generate(contextualPrompt, MAX_GENERATION_TOKENS).collect { token ->
+                    fullResponse.append(token)
                     rawPieces++
                     val nowMs = SystemClock.elapsedRealtime()
                     if (firstRawTokenElapsedMs == 0L) firstRawTokenElapsedMs = nowMs
@@ -509,12 +519,24 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 }
-                val trailingText = responseFilter.finish()
-                if (trailingText.isNotEmpty()) {
-                    visibleChars += trailingText.length
-                    pendingVisible.append(trailingText)
+                val proposal = LumiAgentProtocol.parseResponse(fullResponse.toString())
+                proposedAgentAction = proposal.action
+                if (proposal.action != null) {
+                    val cleaned = LumiResponseFilter.sanitizeComplete(proposal.visibleText)
+                    _uiState.update { state ->
+                        state.copy(messages = state.messages.map { item ->
+                            if (item.id == assistantId) item.copy(text = cleaned.ifBlank { "Aku menyiapkan tindakan untukmu. Periksa detailnya sebelum menyetujui." }) else item
+                        })
+                    }
+                    pendingVisible.clear()
+                } else {
+                    val trailingText = responseFilter.finish()
+                    if (trailingText.isNotEmpty()) {
+                        visibleChars += trailingText.length
+                        pendingVisible.append(trailingText)
+                    }
+                    flushPending()
                 }
-                flushPending()
                 generationSucceeded = true
                 if (!snapshot.useCloudApi) hasGeneratedSinceModelLoad = true
                 restoreHistoryOnNextPrompt = false
@@ -546,6 +568,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 flushPending()
                 _uiState.update { state ->
                     state.copy(
+                        pendingAgentAction = proposedAgentAction ?: state.pendingAgentAction,
+                        status = if (proposedAgentAction != null) "Agent mengusulkan tindakan · menunggu persetujuan" else state.status,
+                        statusIsError = if (proposedAgentAction != null) false else state.statusIsError,
                         messages = state.messages.filterNot { message ->
                             ChatSessionPolicy.shouldRemoveAssistantPlaceholder(
                                 messageId = message.id,
@@ -832,6 +857,30 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update { it.copy(status = "Gagal menghapus catatan", statusIsError = true) }
             }
         }
+    }
+
+    fun approvePendingAgentAction() {
+        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        val action = _uiState.value.pendingAgentAction ?: return
+        _uiState.update { it.copy(pendingAgentAction = null) }
+        handleCommand("Aksi agent disetujui: ${action.description}", action.command)
+    }
+
+    fun rejectPendingAgentAction() {
+        val action = _uiState.value.pendingAgentAction ?: return
+        _uiState.update { state ->
+            state.copy(
+                pendingAgentAction = null,
+                messages = state.messages + ChatMessage(
+                    UUID.randomUUID().toString(),
+                    "Aksi dibatalkan: ${action.title}. Aku tidak menjalankan apa pun.",
+                    fromUser = false,
+                ),
+                status = "Aksi agent dibatalkan",
+                statusIsError = false,
+            )
+        }
+        viewModelScope.launch { saveChatHistory() }
     }
 
     private fun handleCommand(prompt: String, command: LumiCommand) {
@@ -1411,9 +1460,11 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 val effectiveConfig = if (config.apiKey.isBlank()) {
-                    val existing = cloudConfig
-                    require(existing != null && existing.provider == config.provider) {
-                        "Masukkan API key untuk provider yang dipilih."
+                    val existing = withContext(Dispatchers.IO) {
+                        cloudApiKeyStore.load(config.provider)
+                    } ?: cloudConfig?.takeIf { it.provider == config.provider }
+                    require(existing != null) {
+                        "Belum ada API key tersimpan untuk ${config.provider.displayName}. Masukkan API key sekali untuk menyimpan profil ini."
                     }
                     config.copy(apiKey = existing.apiKey)
                 } else {
@@ -1423,7 +1474,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 normalized.validate()
                 withContext(Dispatchers.IO) {
                     cloudApiKeyStore.save(normalized)
-                    val readBack = cloudApiKeyStore.load()
+                    val readBack = cloudApiKeyStore.load(normalized.provider)
                     check(readBack == normalized) { "API key gagal dibaca ulang setelah disimpan." }
                 }
                 cloudConfig = normalized
@@ -1604,9 +1655,13 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteCloudApiConfig() {
         if (_uiState.value.isBusy || _uiState.value.isGenerating || _uiState.value.cloudApiSaving) return
+        val providerToDelete = _uiState.value.cloudProvider
         viewModelScope.launch {
-            try {
-                withContext(Dispatchers.IO) { cloudApiKeyStore.clear() }
+            val hasOtherProfiles = try {
+                withContext(Dispatchers.IO) {
+                    cloudApiKeyStore.clear(providerToDelete)
+                    cloudApiKeyStore.loadAll().isNotEmpty()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1633,13 +1688,13 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             if (localPath == null) {
                 _uiState.update {
                     it.copy(
-                        cloudConfigured = false,
+                        cloudConfigured = hasOtherProfiles,
                         cloudApiError = null,
                         cloudApiSaving = false,
                         useCloudApi = false,
                         isModelReady = false,
                         modelName = null,
-                        status = "API dihapus · pilih model lokal",
+                        status = if (hasOtherProfiles) "Profil ${providerToDelete.displayName} dihapus · pilih provider cloud lain" else "Semua profil cloud dihapus · pilih model lokal",
                         statusIsError = false,
                     )
                 }
@@ -1647,12 +1702,12 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
             }
             _uiState.update {
                 it.copy(
-                    cloudConfigured = false,
+                    cloudConfigured = hasOtherProfiles,
                     cloudApiError = null,
                     cloudApiSaving = false,
                     useCloudApi = false,
                     isBusy = true,
-                    status = "API dihapus · memuat ulang model lokal…",
+                    status = if (hasOtherProfiles) "Profil ${providerToDelete.displayName} dihapus · kembali ke mode lokal" else "Semua profil cloud dihapus · memuat ulang model lokal…",
                     statusIsError = false,
                 )
             }
@@ -1665,7 +1720,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                         isBusy = false,
                         isModelReady = true,
                         modelName = File(localPath).name,
-                        status = "API dihapus · kembali ke mode lokal",
+                        status = if (hasOtherProfiles) "Profil dihapus · kembali ke mode lokal, provider lain masih tersimpan" else "Semua profil cloud dihapus · kembali ke mode lokal",
                         statusIsError = false,
                     )
                 }
@@ -1674,7 +1729,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     it.copy(
                         isBusy = false,
                         isModelReady = false,
-                        status = "API dihapus · model lokal gagal dimuat: ${error.message ?: error.javaClass.simpleName}",
+                        status = "Profil cloud dihapus · model lokal gagal dimuat: ${error.message ?: error.javaClass.simpleName}",
                         statusIsError = true,
                     )
                 }
@@ -2239,6 +2294,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 if (!clearChatHistory(explicitUserReset = true)) return@launch
+                activeChatSessionId = UUID.randomUUID().toString()
                 resetRuntimeForNewChat()
             } catch (e: CancellationException) {
                 throw e
@@ -2268,6 +2324,10 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             try {
+                if (!archiveCurrentConversation()) {
+                    _uiState.update { it.copy(status = "Arsip chat gagal disimpan; percakapan lama tetap aktif.", statusIsError = true) }
+                    return@launch
+                }
                 if (!clearChatHistory()) {
                     _uiState.update {
                         it.copy(
@@ -2655,9 +2715,21 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         } else {
             loadedReminders
         }
+        var archiveRecoveryError: String? = null
+        val archivedSessions = try {
+            withContext(Dispatchers.IO) { chatArchiveStore.load() }
+        } catch (error: Exception) {
+            chatArchiveHealthy = false
+            archiveRecoveryError = error.message ?: error.javaClass.simpleName
+            LumiDiagnostics.record(appContext, "Chat archive load failed", error = error)
+            emptyList()
+        }
+        activeChatSessionId = restoredMessages.firstOrNull { it.fromUser }?.id ?: UUID.randomUUID().toString()
         _uiState.update {
             it.copy(
                 memories = savedMemories,
+                chatSessions = archivedSessions,
+                chatArchiveRecoveryError = archiveRecoveryError,
                 messages = when {
                     historyRecoveryError != null -> emptyList()
                     restoredMessages.isEmpty() -> listOf(greetingMessage())
@@ -2874,13 +2946,142 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 if (!ChatHistoryRecoveryPolicy.canPersist(_uiState.value.historyRecoveryRequired)) {
                     return@withLock
                 }
-                chatHistoryStore.save(_uiState.value.messages)
+                val messages = _uiState.value.messages
+                chatHistoryStore.save(messages)
+                messages.firstOrNull { it.fromUser }?.let { activeChatSessionId = it.id }
+                if (messages.any { it.fromUser }) {
+                    val session = sessionFrom(messages, activeChatSessionId)
+                    val updated = (_uiState.value.chatSessions.filterNot { it.id == session.id } + session)
+                    if (!chatArchiveHealthy) return@withLock
+                    try {
+                        chatArchiveStore.save(updated)
+                    } catch (error: Exception) {
+                        chatArchiveHealthy = false
+                        _uiState.update { it.copy(chatArchiveRecoveryError = error.message ?: "Arsip chat gagal disimpan.") }
+                        throw error
+                    }
+                    _uiState.update { it.copy(chatSessions = updated.sortedByDescending(LumiChatSession::updatedAt)) }
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             LumiDiagnostics.record(appContext, "Chat history save failed", error = e)
             _uiState.update { it.copy(status = "Riwayat chat gagal disimpan", statusIsError = true) }
+        }
+    }
+
+
+    private fun sessionFrom(messages: List<ChatMessage>, id: String): LumiChatSession {
+        val firstPrompt = messages.firstOrNull { it.fromUser }?.text.orEmpty()
+        val title = firstPrompt.lineSequence().firstOrNull()?.trim().orEmpty()
+            .ifBlank { "Percakapan baru" }.take(72)
+        return LumiChatSession(
+            id = id,
+            title = title,
+            updatedAt = System.currentTimeMillis(),
+            messages = messages,
+            pinned = _uiState.value.chatSessions.firstOrNull { it.id == id }?.pinned ?: false,
+        )
+    }
+
+    private suspend fun archiveCurrentConversation(): Boolean {
+        val messages = _uiState.value.messages
+        if (messages.none { it.fromUser }) return true
+        if (!chatArchiveHealthy) return false
+        return try {
+            chatHistoryMutex.withLock {
+                val session = sessionFrom(messages, activeChatSessionId)
+                val updated = (_uiState.value.chatSessions.filterNot { it.id == session.id } + session)
+                chatArchiveStore.save(updated)
+                _uiState.update { it.copy(chatSessions = updated.sortedWith(compareByDescending<LumiChatSession> { it.pinned }.thenByDescending { it.updatedAt })) }
+            }
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            chatArchiveHealthy = false
+            _uiState.update { it.copy(chatArchiveRecoveryError = error.message ?: "Arsip chat gagal disimpan.") }
+            LumiDiagnostics.record(appContext, "Chat archive save failed", error = error)
+            false
+        }
+    }
+
+    fun openChatSession(sessionId: String) {
+        val snapshot = _uiState.value
+        if (snapshot.isBusy || snapshot.isGenerating || snapshot.historyRecoveryRequired) return
+        if (sessionId == activeChatSessionId) return
+        val target = snapshot.chatSessions.firstOrNull { it.id == sessionId } ?: return
+        _uiState.update { it.copy(isBusy = true, status = "Membuka percakapan…", statusIsError = false) }
+        viewModelScope.launch {
+            try {
+                if (!archiveCurrentConversation()) {
+                    _uiState.update { it.copy(status = "Percakapan aktif gagal diarsipkan.", statusIsError = true) }
+                    return@launch
+                }
+                chatHistoryMutex.withLock { chatHistoryStore.save(target.messages) }
+                activeChatSessionId = target.id
+                restoreHistoryOnNextPrompt = target.messages.any { it.fromUser }
+                val updated = _uiState.value.chatSessions
+                _uiState.update {
+                    it.copy(
+                        messages = target.messages,
+                        chatSessions = updated,
+                        status = "Percakapan dibuka: ${target.title}",
+                        statusIsError = false,
+                    )
+                }
+                if (!itIsCloudMode()) {
+                    val path = _uiState.value.activeModelPath
+                    if (path != null && runtimeLoaded && runtime != null) {
+                        val outcome = loadIntoRuntime(path, _uiState.value.systemPrompt)
+                        if (outcome.error != null) LumiDiagnostics.record(appContext, "Chat session runtime reset failed", error = outcome.error)
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                LumiDiagnostics.record(appContext, "Chat session open failed", error = error)
+                _uiState.update { it.copy(status = "Gagal membuka percakapan: ${error.message ?: "error"}", statusIsError = true) }
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    private fun itIsCloudMode(): Boolean = _uiState.value.useCloudApi
+
+    fun deleteChatSession(sessionId: String) {
+        if (!chatArchiveHealthy || _uiState.value.isBusy || _uiState.value.isGenerating || sessionId == activeChatSessionId) return
+        viewModelScope.launch {
+            try {
+                val updated = _uiState.value.chatSessions.filterNot { it.id == sessionId }
+                chatArchiveStore.save(updated)
+                _uiState.update { it.copy(chatSessions = updated, status = "Percakapan dihapus", statusIsError = false) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                LumiDiagnostics.record(appContext, "Chat session delete failed", error = error)
+                _uiState.update { it.copy(status = "Gagal menghapus percakapan", statusIsError = true) }
+            }
+        }
+    }
+
+    fun togglePinChatSession(sessionId: String) {
+        if (!chatArchiveHealthy || _uiState.value.isBusy || _uiState.value.isGenerating) return
+        viewModelScope.launch {
+            try {
+                val updated = _uiState.value.chatSessions.map {
+                    if (it.id == sessionId) it.copy(pinned = !it.pinned) else it
+                }
+                chatArchiveStore.save(updated)
+                _uiState.update { it.copy(chatSessions = updated.sortedWith(compareByDescending<LumiChatSession> { it.pinned }.thenByDescending { it.updatedAt })) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                LumiDiagnostics.record(appContext, "Chat session pin failed", error = error)
+                _uiState.update { it.copy(status = "Gagal memperbarui pin percakapan", statusIsError = true) }
+            }
         }
     }
 

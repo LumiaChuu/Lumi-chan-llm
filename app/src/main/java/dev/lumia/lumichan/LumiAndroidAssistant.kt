@@ -24,6 +24,8 @@ internal class LumiAndroidAssistant(private val context: Context) {
         is LumiCommand.OpenApp -> openApp(command.query)
         is LumiCommand.OpenUrl -> openUrl(command.url)
         is LumiCommand.WebSearch -> webSearch(command.query)
+        is LumiCommand.MapSearch -> mapSearch(command.query, command.navigate)
+        is LumiCommand.EmailDraft -> composeEmail(command.address, command.subject, command.body)
         is LumiCommand.SetAlarm -> setAlarm(command.triggerAtMillis, command.label)
         is LumiCommand.SetTimer -> setTimer(command.durationSeconds, command.label)
         is LumiCommand.SendSms -> composeSms(command.number, command.body)
@@ -121,6 +123,31 @@ internal class LumiAndroidAssistant(private val context: Context) {
         "Aku buka hasil pencarian \"$query\" di Google~ 🔎",
         "Tidak ada browser yang bisa membuka pencarian itu.",
     )
+
+    private fun mapSearch(query: String, navigate: Boolean): LumiActionResult {
+        val uri = if (navigate) {
+            Uri.parse("google.navigation:q=${Uri.encode(query)}")
+        } else {
+            Uri.parse("geo:0,0?q=${Uri.encode(query)}")
+        }
+        return launch(
+            Intent(Intent.ACTION_VIEW, uri),
+            if (navigate) "Aku buka navigasi menuju $query~ 🗺️" else "Aku cari lokasi $query di aplikasi peta~ 🗺️",
+            "Tidak ada aplikasi peta yang bisa membuka lokasi itu.",
+        )
+    }
+
+    private fun composeEmail(address: String, subject: String, body: String): LumiActionResult {
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$address")).apply {
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, body)
+        }
+        return launch(
+            intent,
+            "Draft email untuk $address sudah kubuka. Periksa isinya lalu tekan kirim~ ✉️",
+            "Tidak ada aplikasi email yang bisa membuka draft itu.",
+        )
+    }
 
     private fun setAlarm(triggerAtMillis: Long, label: String?): LumiActionResult {
         val time = Instant.ofEpochMilli(triggerAtMillis).atZone(ZoneId.systemDefault())
