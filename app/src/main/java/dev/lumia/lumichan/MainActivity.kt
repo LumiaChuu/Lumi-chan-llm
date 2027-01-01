@@ -1282,7 +1282,11 @@ private fun ChatHistoryDialog(
 ) {
     var query by remember { mutableStateOf("") }
     val filtered = remember(sessions, query) {
-        sessions.filter { it.title.contains(query.trim(), ignoreCase = true) }
+        sessions.filter { session ->
+            val term = query.trim()
+            term.isBlank() || session.title.contains(term, ignoreCase = true) ||
+                session.messages.any { it.text.contains(term, ignoreCase = true) }
+        }
             .sortedWith(compareByDescending<LumiChatSession> { it.pinned }.thenByDescending { it.updatedAt })
     }
     AlertDialog(
