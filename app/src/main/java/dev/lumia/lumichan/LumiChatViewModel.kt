@@ -60,6 +60,7 @@ data class ChatUiState(
     val importProgress: Float? = null,
     val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     val messages: List<ChatMessage> = listOf(greetingMessage()),
+    val chatSessions: List<LumiChatSession> = emptyList(),
     val historyRecoveryRequired: Boolean = false,
     val historyRecoveryError: String? = null,
     val models: List<ModelEntry> = emptyList(),
@@ -252,6 +253,8 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     private val storage = ModelStorage(appContext)
     private val memoryStore = LumiMemoryStore(appContext)
     private val chatHistoryStore = LumiChatHistoryStore(appContext)
+    private val chatArchiveStore = LumiChatArchiveStore(appContext)
+    private var activeChatSessionId: String = UUID.randomUUID().toString()
     private val cloudApiKeyStore = CloudApiKeyStore(appContext)
     private val reminderStore = LumiReminderStore(appContext)
     private val noteStore = LumiNoteStore(appContext)
@@ -2239,6 +2242,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             try {
                 if (!clearChatHistory(explicitUserReset = true)) return@launch
+                activeChatSessionId = UUID.randomUUID().toString()
                 resetRuntimeForNewChat()
             } catch (e: CancellationException) {
                 throw e
@@ -2268,6 +2272,10 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             try {
+                if (!archiveCurrentConversation()) {
+                    _uiState.update { it.copy(status = "Arsip chat gagal disimpan; percakapan lama tetap aktif.", statusIsError = true) }
+                    return@launch
+                }
                 if (!clearChatHistory()) {
                     _uiState.update {
                         it.copy(
@@ -2655,9 +2663,17 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         } else {
             loadedReminders
         }
+        val archivedSessions = try {
+            withContext(Dispatchers.IO) { chatArchiveStore.load() }
+        } catch (error: Exception) {
+            LumiDiagnostics.record(appContext, "Chat archive load failed", error = error)
+            emptyList()
+        }
+        activeChatSessionId = restoredMessages.firstOrNull { it.fromUser }?.id ?: UUID.randomUUID().toString()
         _uiState.update {
             it.copy(
                 memories = savedMemories,
+                chatSessions = archivedSessions,
                 messages = when {
                     historyRecoveryError != null -> emptyList()
                     restoredMessages.isEmpty() -> listOf(greetingMessage())
@@ -2874,13 +2890,131 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 if (!ChatHistoryRecoveryPolicy.canPersist(_uiState.value.historyRecoveryRequired)) {
                     return@withLock
                 }
-                chatHistoryStore.save(_uiState.value.messages)
+                val messages = _uiState.value.messages
+                chatHistoryStore.save(messages)
+                if (messages.any { it.fromUser }) {
+                    val session = sessionFrom(messages, activeChatSessionId)
+                    val updated = (_uiState.value.chatSessions.filterNot { it.id == session.id } + session)
+                    chatArchiveStore.save(updated)
+                    _uiState.update { it.copy(chatSessions = updated.sortedByDescending(LumiChatSession::updatedAt)) }
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             LumiDiagnostics.record(appContext, "Chat history save failed", error = e)
             _uiState.update { it.copy(status = "Riwayat chat gagal disimpan", statusIsError = true) }
+        }
+    }
+
+
+    private fun sessionFrom(messages: List<ChatMessage>, id: String): LumiChatSession {
+        val firstPrompt = messages.firstOrNull { it.fromUser }?.text.orEmpty()
+        val title = firstPrompt.lineSequence().firstOrNull()?.trim().orEmpty()
+            .ifBlank { "Percakapan baru" }.take(72)
+        return LumiChatSession(
+            id = id,
+            title = title,
+            updatedAt = System.currentTimeMillis(),
+            messages = messages,
+            pinned = _uiState.value.chatSessions.firstOrNull { it.id == id }?.pinned ?: false,
+        )
+    }
+
+    private suspend fun archiveCurrentConversation(): Boolean {
+        val messages = _uiState.value.messages
+        if (messages.none { it.fromUser }) return true
+        return try {
+            chatHistoryMutex.withLock {
+                val session = sessionFrom(messages, activeChatSessionId)
+                val updated = (_uiState.value.chatSessions.filterNot { it.id == session.id } + session)
+                chatArchiveStore.save(updated)
+                _uiState.update { it.copy(chatSessions = updated.sortedWith(compareByDescending<LumiChatSession> { it.pinned }.thenByDescending { it.updatedAt })) }
+            }
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            LumiDiagnostics.record(appContext, "Chat archive save failed", error = error)
+            false
+        }
+    }
+
+    fun openChatSession(sessionId: String) {
+        val snapshot = _uiState.value
+        if (snapshot.isBusy || snapshot.isGenerating || snapshot.historyRecoveryRequired) return
+        if (sessionId == activeChatSessionId) return
+        val target = snapshot.chatSessions.firstOrNull { it.id == sessionId } ?: return
+        _uiState.update { it.copy(isBusy = true, status = "Membuka percakapan…", statusIsError = false) }
+        viewModelScope.launch {
+            try {
+                if (!archiveCurrentConversation()) {
+                    _uiState.update { it.copy(status = "Percakapan aktif gagal diarsipkan.", statusIsError = true) }
+                    return@launch
+                }
+                chatHistoryMutex.withLock { chatHistoryStore.save(target.messages) }
+                activeChatSessionId = target.id
+                restoreHistoryOnNextPrompt = target.messages.any { it.fromUser }
+                val updated = _uiState.value.chatSessions
+                _uiState.update {
+                    it.copy(
+                        messages = target.messages,
+                        chatSessions = updated,
+                        status = "Percakapan dibuka: ${target.title}",
+                        statusIsError = false,
+                    )
+                }
+                if (!itIsCloudMode()) {
+                    val path = _uiState.value.activeModelPath
+                    if (path != null && runtimeLoaded && runtime != null) {
+                        val outcome = loadIntoRuntime(path, _uiState.value.systemPrompt)
+                        if (outcome.error != null) LumiDiagnostics.record(appContext, "Chat session runtime reset failed", error = outcome.error)
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                LumiDiagnostics.record(appContext, "Chat session open failed", error = error)
+                _uiState.update { it.copy(status = "Gagal membuka percakapan: ${error.message ?: "error"}", statusIsError = true) }
+            } finally {
+                _uiState.update { it.copy(isBusy = false) }
+            }
+        }
+    }
+
+    private fun itIsCloudMode(): Boolean = _uiState.value.useCloudApi
+
+    fun deleteChatSession(sessionId: String) {
+        if (_uiState.value.isBusy || _uiState.value.isGenerating || sessionId == activeChatSessionId) return
+        viewModelScope.launch {
+            try {
+                val updated = _uiState.value.chatSessions.filterNot { it.id == sessionId }
+                chatArchiveStore.save(updated)
+                _uiState.update { it.copy(chatSessions = updated, status = "Percakapan dihapus", statusIsError = false) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                LumiDiagnostics.record(appContext, "Chat session delete failed", error = error)
+                _uiState.update { it.copy(status = "Gagal menghapus percakapan", statusIsError = true) }
+            }
+        }
+    }
+
+    fun togglePinChatSession(sessionId: String) {
+        if (_uiState.value.isBusy || _uiState.value.isGenerating) return
+        viewModelScope.launch {
+            try {
+                val updated = _uiState.value.chatSessions.map {
+                    if (it.id == sessionId) it.copy(pinned = !it.pinned) else it
+                }
+                chatArchiveStore.save(updated)
+                _uiState.update { it.copy(chatSessions = updated.sortedWith(compareByDescending<LumiChatSession> { it.pinned }.thenByDescending { it.updatedAt })) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                LumiDiagnostics.record(appContext, "Chat session pin failed", error = error)
+                _uiState.update { it.copy(status = "Gagal memperbarui pin percakapan", statusIsError = true) }
+            }
         }
     }
 
