@@ -27,6 +27,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -38,6 +41,7 @@ private data class LumiMessagePart(
 )
 
 private val fencedCodePattern = Regex("(?s)```([\\w+#.-]*)[ \\t]*\\n(.*?)```")
+private val codeTokenPattern = Regex("\\\"(?:\\\\\\\\.|[^\\\"\\\\\\\\])*\\\"|'(?:\\\\\\\\.|[^'\\\\\\\\])*'|//[^\\\\n]*|#[^\\\\n]*|\\\\b(?:fun|val|var|class|object|interface|return|if|else|when|for|while|import|package|private|public|const|suspend|override|true|false|null|try|catch|throw|def|async|await|function|let|export|from|as|in|is|data|sealed)\\\\b|\\\\b\\\\d+\\\\b")
 
 /** Renders fenced code as a dedicated, copyable code window instead of flattening it into chat text. */
 @Composable
@@ -136,7 +140,7 @@ private fun LumiCodeWindow(
                     .padding(bottom = 2.dp),
             ) {
                 Text(
-                    text = numberedCode,
+                    text = highlightedCode,
                     color = Color(0xFFE6E8F0),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
@@ -186,4 +190,32 @@ private fun LumiCodeWindow(
             },
         )
     }
+}
+
+
+private fun highlightCode(source: String): AnnotatedString = buildAnnotatedString {
+    val keywords = setOf(
+        "fun", "val", "var", "class", "object", "interface", "return", "if", "else",
+        "when", "for", "while", "import", "package", "private", "public", "const",
+        "suspend", "override", "true", "false", "null", "try", "catch", "throw",
+        "def", "async", "await", "function", "let", "export", "from", "as", "in",
+        "is", "data", "sealed",
+    )
+    var cursor = 0
+    codeTokenPattern.findAll(source).forEach { match ->
+        append(source.substring(cursor, match.range.first))
+        val token = match.value
+        val color = when {
+            token.startsWith("//") || token.startsWith("#") -> Color(0xFF8FBC8F)
+            token.startsWith("\\\"") || token.startsWith("'") -> Color(0xFFE6B673)
+            token.firstOrNull()?.isDigit() == true -> Color(0xFFB9A0F5)
+            token in keywords -> Color(0xFF83B9F5)
+            else -> Color(0xFFE6E8F0)
+        }
+        withStyle(SpanStyle(color = color, fontWeight = if (token in keywords) FontWeight.SemiBold else FontWeight.Normal)) {
+            append(token)
+        }
+        cursor = match.range.last + 1
+    }
+    append(source.substring(cursor))
 }
