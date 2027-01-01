@@ -1,5 +1,6 @@
 package dev.lumia.lumichan
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,7 +10,7 @@ class LumiAdultModeTest {
     fun enabledPromptTreatsInjectedModeAsConfirmedAndDoesNotAskAgain() {
         val prompt = LumiAdultMode.apply("base persona", enabled = true)
 
-        assertTrue(prompt.contains("Adult Mode is active because the app explicitly enabled it."))
+        assertTrue(prompt.contains("Adult Mode is active because the application explicitly enabled it."))
         assertTrue(prompt.contains("Do not ask the user to activate Adult Mode or reconfirm their age."))
         assertFalse(prompt.contains("only after the user explicitly opts in and confirms"))
     }
