@@ -2384,7 +2384,7 @@ private fun CloudApiDialog(
                 OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
-                    label = { Text(if (state.cloudConfigured && provider == state.cloudProvider) "API key (kosongkan untuk memakai key tersimpan)" else "API key") },
+                    label = { Text("API key (kosongkan jika profil provider ini sudah tersimpan)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
@@ -2448,6 +2448,11 @@ private fun CloudApiDialog(
                 Text(
                     "Gemini menggunakan endpoint OpenAI-compatible Google. Custom API harus mendukung /chat/completions dan streaming SSE.",
                     color = Muted,
+                    fontSize = 11.sp,
+                )
+                Text(
+                    "Agar biaya tetap Rp0: gunakan kuota gratis Groq/Gemini, atau OpenRouter dengan Model ID berakhiran :free. Model berbayar dan model cadangan berbayar dapat menimbulkan biaya; kuota gratis dapat berubah.",
+                    color = AccentDeep,
                     fontSize = 11.sp,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
