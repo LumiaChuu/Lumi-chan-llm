@@ -44,6 +44,8 @@ sealed interface LumiCommand {
     data class OpenApp(val query: String) : LumiCommand
     data class OpenUrl(val url: String) : LumiCommand
     data class WebSearch(val query: String) : LumiCommand
+    data class MapSearch(val query: String, val navigate: Boolean) : LumiCommand
+    data class EmailDraft(val address: String, val subject: String, val body: String) : LumiCommand
     data class SendSms(val number: String, val body: String) : LumiCommand
     data class Dial(val number: String) : LumiCommand
     data class OpenSettings(val target: String) : LumiCommand
@@ -244,6 +246,14 @@ internal object LumiCommandParser {
         """^\s*(?:tolong\s+|please\s+)?(?:telepon|telpon|panggil|dial|buka\s+dialer(?:\s+untuk)?)\s+(?:nomor\s+)?(\+?\d[\d\s\-]{5,}\d)\s*[.!?]*\s*\z""",
         RegexOption.IGNORE_CASE,
     )
+    private val mapsRegex = Regex(
+        """^\\s*(?:buka\\s+maps(?:\\s+ke)?|navigasi(?:kan)?\\s+ke|rute\\s+ke|cari(?:kan)?\\s+lokasi)\\s+(.+)\\z""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val emailDraftRegex = Regex(
+        """^\\s*(?:buat|tulis|susun)\\s+(?:draft\\s+)?email\\s+ke\\s+([A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,})(?:\\s+subjek\\s+(.+?))?(?:\\s+isi\\s+(.+))?\\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
     private val searchRegexes = listOf(
         Regex(
             """^\s*(?:tolong\s+|please\s+)?(?:cari(?:kan)?|search)\s+(?:di\s+)?(?:google|internet)\s+(.+)\z""",
@@ -293,6 +303,8 @@ internal object LumiCommandParser {
             ?: parseTimer(trimmed, nowMillis)
             ?: parseSms(trimmed)
             ?: parseDial(trimmed)
+            ?: parseEmailDraft(trimmed)
+            ?: parseMaps(trimmed)
             ?: parseSearch(trimmed)
             ?: parseOpen(trimmed)
     }
@@ -437,6 +449,26 @@ internal object LumiCommandParser {
         val number = normalizePhone(match.groupValues[1])
         if (number.isBlank()) return null
         return LumiCommand.Dial(number)
+    }
+
+    private fun parseEmailDraft(text: String): LumiCommand? {
+        val match = emailDraftRegex.matchEntire(text) ?: return null
+        val address = match.groupValues[1].trim()
+        if (address.length > 254) return null
+        return LumiCommand.EmailDraft(
+            address = address,
+            subject = match.groupValues.getOrNull(2).orEmpty().trim().take(160),
+            body = match.groupValues.getOrNull(3).orEmpty().trim().take(MAX_MESSAGE_LENGTH),
+        )
+    }
+
+    private fun parseMaps(text: String): LumiCommand? {
+        val match = mapsRegex.matchEntire(text) ?: return null
+        val query = match.groupValues[1].trim().trim('"', '\\'', '.', ',', '!', '?')
+        if (query.isBlank()) return null
+        val navigate = text.trimStart().startsWith("navigasi", ignoreCase = true) ||
+            text.trimStart().startsWith("rute", ignoreCase = true)
+        return LumiCommand.MapSearch(query.take(MAX_MESSAGE_LENGTH), navigate)
     }
 
     private fun parseSearch(text: String): LumiCommand? {
