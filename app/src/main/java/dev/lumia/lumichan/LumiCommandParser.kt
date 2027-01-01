@@ -247,7 +247,7 @@ internal object LumiCommandParser {
         RegexOption.IGNORE_CASE,
     )
     private val mapsRegex = Regex(
-        """^\s*(?:buka\s+maps(?:\s+ke)?|navigasi(?:kan)?\s+ke|rute\s+ke|cari(?:kan)?\s+lokasi)\s+(.+)\\z""",
+        """^\s*(?:buka\s+maps(?:\s+ke)?|navigasi(?:kan)?\s+ke|rute\s+ke|cari(?:kan)?\s+lokasi)\s+(.+)\z""",
         RegexOption.IGNORE_CASE,
     )
     private val emailDraftRegex = Regex(
