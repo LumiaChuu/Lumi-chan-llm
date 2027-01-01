@@ -1115,6 +1115,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     if (historyOpen) {
         ChatHistoryDialog(
             sessions = state.chatSessions,
+            archiveError = state.chatArchiveRecoveryError,
             onOpen = { sessionId -> historyOpen = false; viewModel.openChatSession(sessionId) },
             onPin = viewModel::togglePinChatSession,
             onDelete = viewModel::deleteChatSession,
@@ -1273,6 +1274,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
 @Composable
 private fun ChatHistoryDialog(
     sessions: List<LumiChatSession>,
+    archiveError: String?,
     onOpen: (String) -> Unit,
     onPin: (String) -> Unit,
     onDelete: (String) -> Unit,
@@ -1292,6 +1294,9 @@ private fun ChatHistoryDialog(
         title = { Text("Riwayat percakapan", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                archiveError?.let {
+                    Text("Arsip tidak dapat dibaca atau disimpan. Data lama tidak akan ditimpa. Detail: $it", color = Danger, fontSize = 11.sp)
+                }
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
