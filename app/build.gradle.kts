@@ -12,8 +12,8 @@ android {
         applicationId = "dev.lumia.lumichan"
         minSdk = 33
         targetSdk = 36
-        versionCode = 29
-        versionName = "0.18.6"
+        versionCode = 30
+        versionName = "0.18.7"
 
         // The upstream Android binding currently ships arm64-v8a and x86_64.
         ndk {

@@ -275,6 +275,7 @@ private fun LumiAvatar(
     expression: LumiAvatarExpression = LumiAvatarExpression.NEUTRAL,
     animated: Boolean = false,
     speaking: Boolean = false,
+    adultMode: Boolean = false,
 ) {
     val context = LocalContext.current
     // Respect the system "remove animations" setting.
@@ -336,7 +337,11 @@ private fun LumiAvatar(
         action = 0f
         sway = 0f
     }
-    val shownResource = if (blinking && motionAllowed) R.drawable.lumi_waifu_bust_blink else faceResFor(expression)
+    val shownResource = when {
+        adultMode -> R.drawable.lumi_adult_bust
+        blinking && motionAllowed -> R.drawable.lumi_waifu_bust_blink
+        else -> faceResFor(expression)
+    }
     val scale = LumiAvatarMotion.scale(breath, talk, speaking)
     val lift = LumiAvatarMotion.lift(talk, speaking)
     val pop = remember { androidx.compose.animation.core.Animatable(1f) }
@@ -587,6 +592,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         expression = state.displayExpression(),
                         animated = true,
                         speaking = state.isGenerating,
+                        adultMode = state.adultModeEnabled,
                         modifier = Modifier.clip(CircleShape).clickable(onClick = viewModel::pokeAvatar),
                     )
                     Spacer(Modifier.width(10.dp))
@@ -817,7 +823,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        LumiAvatar(size = 36.dp, ringColor = moodTint(state.mood), expression = state.displayExpression())
+                        LumiAvatar(size = 36.dp, ringColor = moodTint(state.mood), expression = state.displayExpression(), adultMode = state.adultModeEnabled)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -1030,6 +1036,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                                 size = 34.dp,
                                 ringColor = moodTint(state.mood),
                                 expression = state.displayExpression(),
+                                adultMode = state.adultModeEnabled,
                             )
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f, fill = false)) {
