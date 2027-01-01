@@ -21,7 +21,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** A saved, encrypted conversation snapshot. */
-internal data class LumiChatSession(
+data class LumiChatSession(
     val id: String,
     val title: String,
     val updatedAt: Long,
