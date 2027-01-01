@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -1314,20 +1315,30 @@ private fun ChatHistoryDialog(
             val term = query.trim()
             term.isBlank() || session.title.contains(term, ignoreCase = true) ||
                 session.messages.any { it.text.contains(term, ignoreCase = true) }
-        }
-            .sortedWith(compareByDescending<LumiChatSession> { it.pinned }.thenByDescending { it.updatedAt })
+        }.sortedWith(compareByDescending<LumiChatSession> { it.pinned }.thenByDescending { it.updatedAt })
     }
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = Panel,
-        titleContentColor = TextDark,
-        textContentColor = TextDark,
-        shape = RoundedCornerShape(26.dp),
-        title = { Text("Riwayat percakapan", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                archiveError?.let {
-                    Text("Arsip tidak dapat dibaca atau disimpan. Data lama tidak akan ditimpa. Detail: $it", color = Danger, fontSize = 11.sp)
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            color = Panel,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 14.dp),
+            border = BorderStroke(1.dp, LumiBorder),
+            shadowElevation = 12.dp,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text("WORKSPACE", color = AccentDeep, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("Riwayat percakapan", color = TextDark, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Text("${sessions.size} percakapan tersimpan", color = Muted, fontSize = 11.sp)
+                    }
+                    TextButton(onClick = onDismiss) { Text("Tutup", color = AccentDeep) }
                 }
                 OutlinedTextField(
                     value = query,
@@ -1335,34 +1346,41 @@ private fun ChatHistoryDialog(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text("Cari percakapan") },
-                    placeholder = { Text("Judul atau kata kunci judul") },
+                    placeholder = { Text("Judul atau isi pesan") },
+                    shape = RoundedCornerShape(14.dp),
                 )
+                archiveError?.let {
+                    Surface(color = Color(0xFFFFE7EA), shape = RoundedCornerShape(12.dp)) {
+                        Text("Arsip tidak dapat dibaca atau disimpan. Data lama tidak ditimpa. Detail: $it", color = Danger, fontSize = 11.sp, modifier = Modifier.padding(12.dp))
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Semua percakapan", color = TextDark, fontWeight = FontWeight.SemiBold)
+                    Text("${filtered.size} hasil", color = Muted, fontSize = 11.sp)
+                }
                 if (filtered.isEmpty()) {
-                    Text(
-                        if (sessions.isEmpty()) "Belum ada percakapan tersimpan. Chat akan muncul di sini setelah ada pesan." else "Tidak ada percakapan yang cocok.",
-                        color = Muted,
-                        fontSize = 13.sp,
-                    )
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            if (sessions.isEmpty()) "Belum ada percakapan tersimpan. Chat akan muncul di sini setelah ada pesan."
+                            else "Tidak ada percakapan yang cocok.",
+                            color = Muted,
+                            fontSize = 13.sp,
+                        )
+                    }
                 } else {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 390.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        filtered.forEach { session ->
+                    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+                        items(filtered, key = { it.id }) { session ->
                             Surface(
-                                color = Color.White.copy(alpha = 0.76f),
-                                shape = RoundedCornerShape(14.dp),
+                                color = Color.White.copy(alpha = 0.82f),
+                                shape = RoundedCornerShape(16.dp),
                                 border = BorderStroke(1.dp, LumiBorder),
                                 modifier = Modifier.fillMaxWidth().clickable { onOpen(session.id) },
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
+                                Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(session.title, color = TextDark, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         Text(
-                                            "${session.messages.size} pesan · ${java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(session.updatedAt))}",
+                                            "${session.messages.size} pesan · " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(session.updatedAt)),
                                             color = Muted,
                                             fontSize = 10.sp,
                                         )
@@ -1379,11 +1397,8 @@ private fun ChatHistoryDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Tutup") }
-        },
-    )
+        }
+    }
 }
 
 @Composable
