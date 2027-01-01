@@ -106,6 +106,8 @@ private fun LumiCodeWindow(
         }.joinToString("\n")
     }
 
+    val highlightedCode = remember(numberedCode) { highlightCode(numberedCode) }
+
     Surface(
         color = codeSurface,
         shape = RoundedCornerShape(14.dp),
