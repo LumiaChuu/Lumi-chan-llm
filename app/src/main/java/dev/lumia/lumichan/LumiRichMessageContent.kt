@@ -41,7 +41,7 @@ private data class LumiMessagePart(
 )
 
 private val fencedCodePattern = Regex("(?s)```([\\w+#.-]*)[ \\t]*\\n(.*?)```")
-private val codeTokenPattern = Regex("""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//[^\n]*|#[^\n]*|\\b(?:fun|val|var|class|object|interface|return|if|else|when|for|while|import|package|private|public|const|suspend|override|true|false|null|try|catch|throw|def|async|await|function|let|export|from|as|in|is|data|sealed)\\b|\\b\\d+\\b)""")
+private val codeTokenPattern = Regex("""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|//[^\n]*|#[^\n]*|\b(?:fun|val|var|class|object|interface|return|if|else|when|for|while|import|package|private|public|const|suspend|override|true|false|null|try|catch|throw|def|async|await|function|let|export|from|as|in|is|data|sealed)\b|\b\d+\b)""")
 
 /** Renders fenced code as a dedicated, copyable code window instead of flattening it into chat text. */
 @Composable
