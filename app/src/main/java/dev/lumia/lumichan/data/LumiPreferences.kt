@@ -17,6 +17,7 @@ object LumiPrefKeys {
     val SYSTEM_PROMPT = stringPreferencesKey("system_prompt")
     val SYSTEM_PROMPT_VERSION = intPreferencesKey("system_prompt_version")
     val USE_CLOUD_API = booleanPreferencesKey("use_cloud_api")
+    val ADULT_MODE_ENABLED = booleanPreferencesKey("adult_mode_enabled")
     val MOOD_EMOTION = stringPreferencesKey("mood_emotion")
     val MOOD_INTENSITY = intPreferencesKey("mood_intensity")
     val MOOD_REASON = stringPreferencesKey("mood_reason")

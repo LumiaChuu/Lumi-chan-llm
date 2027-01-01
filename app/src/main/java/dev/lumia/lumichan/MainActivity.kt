@@ -275,6 +275,7 @@ private fun LumiAvatar(
     expression: LumiAvatarExpression = LumiAvatarExpression.NEUTRAL,
     animated: Boolean = false,
     speaking: Boolean = false,
+    adultMode: Boolean = false,
 ) {
     val context = LocalContext.current
     // Respect the system "remove animations" setting.
@@ -336,7 +337,11 @@ private fun LumiAvatar(
         action = 0f
         sway = 0f
     }
-    val shownResource = if (blinking && motionAllowed) R.drawable.lumi_waifu_bust_blink else faceResFor(expression)
+    val shownResource = when {
+        adultMode -> R.drawable.lumi_adult_bust
+        blinking && motionAllowed -> R.drawable.lumi_waifu_bust_blink
+        else -> faceResFor(expression)
+    }
     val scale = LumiAvatarMotion.scale(breath, talk, speaking)
     val lift = LumiAvatarMotion.lift(talk, speaking)
     val pop = remember { androidx.compose.animation.core.Animatable(1f) }
@@ -587,6 +592,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         expression = state.displayExpression(),
                         animated = true,
                         speaking = state.isGenerating,
+                        adultMode = state.adultModeEnabled,
                         modifier = Modifier.clip(CircleShape).clickable(onClick = viewModel::pokeAvatar),
                     )
                     Spacer(Modifier.width(10.dp))
@@ -817,7 +823,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        LumiAvatar(size = 36.dp, ringColor = moodTint(state.mood), expression = state.displayExpression())
+                        LumiAvatar(size = 36.dp, ringColor = moodTint(state.mood), expression = state.displayExpression(), adultMode = state.adultModeEnabled)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -1030,6 +1036,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                                 size = 34.dp,
                                 ringColor = moodTint(state.mood),
                                 expression = state.displayExpression(),
+                                adultMode = state.adultModeEnabled,
                             )
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f, fill = false)) {
@@ -1129,6 +1136,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             onExportLog = { logExporter.launch("lumi-debug.log") },
             onOpenBackup = { backupOpen = true },
             onMorningChange = viewModel::setMorningSummary,
+            onAdultModeChange = viewModel::setAdultModeEnabled,
             onAwarenessChange = { kind, enabled ->
                 when {
                     kind == "battery" -> viewModel.setAwareness(battery = enabled)
@@ -1582,6 +1590,7 @@ private fun SettingsDialog(
     onOpenBackup: () -> Unit,
     onMorningChange: (Boolean, Int) -> Unit,
     onAwarenessChange: (String, Boolean) -> Unit,
+    onAdultModeChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var draft by remember(state.systemPrompt) { mutableStateOf(state.systemPrompt) }
@@ -1671,6 +1680,19 @@ private fun SettingsDialog(
                             settingsContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
                     }) { Text("Buka halaman rilis", color = AccentDeep) }
+                }
+                Text("Lumi Adult Mode · 18+", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Khusus pengguna dewasa. Mengaktifkan gaya bicara romantis dan sensual non-eksplisit serta arahan ilustrasi untuk karakter fiksi yang jelas berusia 18+. Aset gambar harus ditambahkan terpisah.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Mode dewasa", color = TextDark, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (state.adultModeEnabled) "Aktif · 18+" else "Nonaktif", color = Muted, fontSize = 11.sp)
+                    }
+                    Switch(checked = state.adultModeEnabled, enabled = !blocked, onCheckedChange = onAdultModeChange)
                 }
                 Text("Kesadaran Lumi (opsional)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(

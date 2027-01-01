@@ -75,6 +75,7 @@ data class ChatUiState(
     val cloudApiError: String? = null,
     val cloudApiSaveTick: Int = 0,
     val useCloudApi: Boolean = false,
+    val adultModeEnabled: Boolean = false,
     val cloudProvider: CloudApiProvider = CloudApiProvider.OPENAI,
     val cloudModel: String = CloudApiProvider.OPENAI.defaultModel,
     val cloudFallbackModel: String = "",
@@ -2405,6 +2406,15 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setAdultModeEnabled(enabled: Boolean) {
+        val snapshot = _uiState.value
+        if (snapshot.isBusy || snapshot.isGenerating || snapshot.adultModeEnabled == enabled) return
+        viewModelScope.launch {
+            appContext.lumiDataStore.edit { it[LumiPrefKeys.ADULT_MODE_ENABLED] = enabled }
+            _uiState.update { it.copy(adultModeEnabled = enabled) }
+            saveSystemPrompt(LumiAdultMode.apply(LumiAdultMode.removeInstructions(snapshot.systemPrompt), enabled))
+        }
+    }
     fun saveSystemPrompt(newPrompt: String) {
         val prompt = newPrompt.trim()
         val snapshot = _uiState.value
@@ -2714,11 +2724,13 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
         }
         val storedPrompt = prefs?.get(LumiPrefKeys.SYSTEM_PROMPT)
             ?.takeIf { it.isNotBlank() }
-        val savedPrompt = when {
+        val adultModeEnabled = prefs?.get(LumiPrefKeys.ADULT_MODE_ENABLED) == true
+        val basePrompt = when {
             storedPrompt == null -> DEFAULT_SYSTEM_PROMPT
             LumiPersona.isLegacyDefaultPrompt(storedPrompt) -> DEFAULT_SYSTEM_PROMPT
-            else -> storedPrompt
+            else -> LumiAdultMode.removeInstructions(storedPrompt)
         }
+        val savedPrompt = LumiAdultMode.apply(basePrompt, adultModeEnabled)
         if (PersistenceHealthPolicy.preferenceWriteAllowed(preferencesLoaded) &&
             (savedPrompt != storedPrompt ||
                 prefs.get(LumiPrefKeys.SYSTEM_PROMPT_VERSION) != LumiPersona.VERSION)
@@ -2756,6 +2768,7 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                     null
                 },
                 useCloudApi = useCloud,
+                adultModeEnabled = adultModeEnabled,
                 cloudProvider = cloudConfig?.provider ?: CloudApiProvider.OPENAI,
                 cloudModel = cloudConfig?.model ?: CloudApiProvider.OPENAI.defaultModel,
                 cloudFallbackModel = cloudConfig?.fallbackModel ?: "",
