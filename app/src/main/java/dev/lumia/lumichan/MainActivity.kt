@@ -1129,6 +1129,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             onExportLog = { logExporter.launch("lumi-debug.log") },
             onOpenBackup = { backupOpen = true },
             onMorningChange = viewModel::setMorningSummary,
+            onAdultModeChange = viewModel::setAdultModeEnabled,
             onAwarenessChange = { kind, enabled ->
                 when {
                     kind == "battery" -> viewModel.setAwareness(battery = enabled)
@@ -1582,6 +1583,7 @@ private fun SettingsDialog(
     onOpenBackup: () -> Unit,
     onMorningChange: (Boolean, Int) -> Unit,
     onAwarenessChange: (String, Boolean) -> Unit,
+    onAdultModeChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var draft by remember(state.systemPrompt) { mutableStateOf(state.systemPrompt) }
@@ -1671,6 +1673,19 @@ private fun SettingsDialog(
                             settingsContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
                     }) { Text("Buka halaman rilis", color = AccentDeep) }
+                }
+                Text("Lumi Adult Mode · 18+", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Khusus pengguna dewasa. Mengaktifkan gaya bicara romantis dan sensual non-eksplisit serta arahan ilustrasi untuk karakter fiksi yang jelas berusia 18+. Aset gambar harus ditambahkan terpisah.",
+                    color = Muted,
+                    fontSize = 11.sp,
+                )
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Mode dewasa", color = TextDark, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (state.adultModeEnabled) "Aktif · 18+" else "Nonaktif", color = Muted, fontSize = 11.sp)
+                    }
+                    Switch(checked = state.adultModeEnabled, enabled = !blocked, onCheckedChange = onAdultModeChange)
                 }
                 Text("Kesadaran Lumi (opsional)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(
