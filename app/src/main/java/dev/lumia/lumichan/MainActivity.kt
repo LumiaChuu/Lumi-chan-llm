@@ -502,8 +502,8 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         }
     }
 
-    val canInteract = !state.isBusy && !state.isGenerating
-    val canType = !state.historyRecoveryRequired && !state.isBusy && !state.isGenerating
+    val canInteract = !state.isBusy && !state.isGenerating && state.pendingAgentAction == null
+    val canType = !state.historyRecoveryRequired && !state.isBusy && !state.isGenerating && state.pendingAgentAction == null
     val listState = rememberLazyListState()
 
     if (discardHistoryConfirm) {
@@ -529,6 +529,34 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             dismissButton = {
                 TextButton(onClick = { discardHistoryConfirm = false }) {
                     Text("Batal")
+                }
+            },
+        )
+    }
+
+    state.pendingAgentAction?.let { action ->
+        AlertDialog(
+            onDismissRequest = viewModel::rejectPendingAgentAction,
+            title = { Text("Persetujuan tindakan agent") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(action.title, color = AccentDeep, fontWeight = FontWeight.Bold)
+                    Text(action.description, color = TextDark)
+                    Text(
+                        "Lumi belum menjalankan tindakan ini. Tidak ada akses atau aksi yang dilakukan sebelum kamu menyetujui.",
+                        color = Muted,
+                        fontSize = 12.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::approvePendingAgentAction) {
+                    Text("Setujui & jalankan")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::rejectPendingAgentAction) {
+                    Text("Tolak")
                 }
             },
         )
