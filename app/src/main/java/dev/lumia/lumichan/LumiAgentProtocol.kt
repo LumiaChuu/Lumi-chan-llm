@@ -7,7 +7,7 @@ package dev.lumia.lumichan
  * Wire format:
  * <lumi_action>{"tool":"web_search","query":"weather in Depok"}</lumi_action>
  */
-internal data class LumiAgentAction(
+data class LumiAgentAction(
     val title: String,
     val description: String,
     val command: LumiCommand,
