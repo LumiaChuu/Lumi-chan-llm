@@ -2942,9 +2942,9 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
     }
 
     private suspend fun archiveCurrentConversation(): Boolean {
-        if (!chatArchiveHealthy) return false
         val messages = _uiState.value.messages
         if (messages.none { it.fromUser }) return true
+        if (!chatArchiveHealthy) return false
         return try {
             chatHistoryMutex.withLock {
                 val session = sessionFrom(messages, activeChatSessionId)
