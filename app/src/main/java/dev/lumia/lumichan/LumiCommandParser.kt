@@ -464,7 +464,7 @@ internal object LumiCommandParser {
 
     private fun parseMaps(text: String): LumiCommand? {
         val match = mapsRegex.matchEntire(text) ?: return null
-        val query = match.groupValues[1].trim().trim('"', '\\'', '.', ',', '!', '?')
+        val query = match.groupValues[1].trim().trim('"', '\'', '.', ',', '!', '?')
         if (query.isBlank()) return null
         val navigate = text.trimStart().startsWith("navigasi", ignoreCase = true) ||
             text.trimStart().startsWith("rute", ignoreCase = true)
