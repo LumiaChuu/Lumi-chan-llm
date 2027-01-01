@@ -99,7 +99,7 @@ private fun LumiCodeWindow(
     val numberedCode = remember(code) {
         code.lines().mapIndexed { index, line ->
             "${(index + 1).toString().padStart(lineCount.toString().length, ' ')}  $line"
-        }.joinToString("\\n")
+        }.joinToString("\n")
     }
 
     Surface(
