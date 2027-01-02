@@ -94,7 +94,13 @@ internal object LumiAgentProtocol {
                 description = "Buka draft email ke $address. Email tidak akan dikirim otomatis."
             }
             "set_timer" -> {
-                val seconds = arg("seconds")?.toIntOrNull()?.takeIf { it in 1..86_400 } ?: return null
+                // JSON models normally emit numeric fields as numbers, not strings.
+                // Accept both representations while rejecting fractional/out-of-range values.
+                val seconds = when (val raw = root["seconds"]) {
+                    is Number -> raw.toLong().takeIf { raw.toDouble() == it.toDouble() }?.toInt()
+                    is String -> raw.trim().toIntOrNull()
+                    else -> null
+                }?.takeIf { it in 1..86_400 } ?: return null
                 command = LumiCommand.SetTimer(seconds, arg("label"))
                 title = "Pasang timer"
                 description = "Pasang timer selama $seconds detik."
