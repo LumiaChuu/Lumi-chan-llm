@@ -6,7 +6,6 @@ import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -96,7 +95,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -432,7 +430,6 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var historyOpen by remember { mutableStateOf(false) }
     var mangaOpen by remember { mutableStateOf(false) }
     var aboutOpen by remember { mutableStateOf(false) }
-    var mangaPages by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -479,15 +476,6 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     // permission is requested and the URI is never treated as a file path.
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         avatarViewModel.onDocumentPicked(uri)
-    }
-    val mangaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        uris.forEach { uri ->
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-        }
-        mangaPages = uris.distinct()
-        mangaOpen = true
     }
     val logExporter = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
@@ -1286,11 +1274,7 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     }
 
     if (mangaOpen) {
-        MangaReaderDialog(
-            pages = mangaPages,
-            onPick = { mangaPicker.launch(arrayOf("image/*")) },
-            onClose = { mangaOpen = false },
-        )
+        MangaReaderDialog(onClose = { mangaOpen = false })
     }
 
     if (aboutOpen) {
