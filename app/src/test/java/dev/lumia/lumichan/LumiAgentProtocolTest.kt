@@ -30,6 +30,33 @@ class LumiAgentProtocolTest {
         )
     }
 
+
+    @Test
+    fun parsesTimerSecondsAsJsonNumberAndString() {
+        val numeric = LumiAgentProtocol.parseResponse(
+            """<lumi_action>{"tool":"set_timer","seconds":60,"label":"Pengingat ngerokok"}</lumi_action>""",
+        )
+        assertEquals(
+            LumiCommand.SetTimer(60, "Pengingat ngerokok"),
+            numeric.action?.command,
+        )
+
+        val stringValue = LumiAgentProtocol.parseResponse(
+            """<lumi_action>{"tool":"set_timer","seconds":"60","label":"Tes"}</lumi_action>""",
+        )
+        assertEquals(LumiCommand.SetTimer(60, "Tes"), stringValue.action?.command)
+    }
+
+    @Test
+    fun rejectsFractionalAndOutOfRangeTimerSeconds() {
+        listOf("0", "86401", "60.5", "\"60 detik\"").forEach { seconds ->
+            val result = LumiAgentProtocol.parseResponse(
+                """<lumi_action>{"tool":"set_timer","seconds":$seconds}</lumi_action>""",
+            )
+            assertNull(result.action)
+        }
+    }
+
     @Test
     fun rejectsUnknownToolsMalformedPayloadAndOversizedArguments() {
         assertNull(
