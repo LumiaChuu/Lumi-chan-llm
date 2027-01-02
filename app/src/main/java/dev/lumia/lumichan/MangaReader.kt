@@ -1,7 +1,6 @@
 package dev.lumia.lumichan
 
 import android.content.Intent
-import android.net.Uri
 import android.webkit.SafeBrowsingResponse
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -40,13 +39,8 @@ import androidx.compose.ui.window.DialogProperties
 private const val LUMI_MANGA_URL = "https://lumi-ai-snowy.vercel.app/manga"
 private const val LUMI_MANGA_HOST = "lumi-ai-snowy.vercel.app"
 
-@Suppress("UNUSED_PARAMETER")
 @Composable
-internal fun MangaReaderDialog(
-    pages: List<Uri>,
-    onPick: () -> Unit,
-    onClose: () -> Unit,
-) {
+internal fun MangaReaderDialog(onClose: () -> Unit) {
     val context = LocalContext.current
     var webView by remember { mutableStateOf<WebView?>(null) }
     var progress by remember { mutableIntStateOf(0) }
