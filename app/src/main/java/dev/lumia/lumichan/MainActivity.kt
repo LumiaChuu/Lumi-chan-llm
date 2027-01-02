@@ -481,6 +481,11 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
         avatarViewModel.onDocumentPicked(uri)
     }
     val mangaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { uri ->
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
         mangaPages = uris.distinct()
         mangaOpen = true
     }
