@@ -6,6 +6,7 @@ import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -95,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -428,6 +430,9 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var personalityOpen by remember { mutableStateOf(false) }
     var discardHistoryConfirm by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
+    var mangaOpen by remember { mutableStateOf(false) }
+    var aboutOpen by remember { mutableStateOf(false) }
+    var mangaPages by remember { mutableStateOf<List<Uri>>(emptyList()) }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -474,6 +479,10 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     // permission is requested and the URI is never treated as a file path.
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         avatarViewModel.onDocumentPicked(uri)
+    }
+    val mangaPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        mangaPages = uris.distinct()
+        mangaOpen = true
     }
     val logExporter = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
@@ -718,6 +727,8 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                     )
                     KawaiiChip("API", enabled = canInteract, onClick = { cloudApiOpen = true })
                     KawaiiChip("Avatar", enabled = !state.isGenerating, onClick = { avatarOpen = true })
+                    KawaiiChip("Manga", enabled = !state.isGenerating, onClick = { mangaOpen = true })
+                    KawaiiChip("About", enabled = true, onClick = { aboutOpen = true })
                     KawaiiChip(
                         "Kepribadian",
                         enabled = canInteract,
@@ -1267,6 +1278,18 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             onDelete = viewModel::deleteCloudApiConfig,
             onDismiss = { cloudApiOpen = false },
         )
+    }
+
+    if (mangaOpen) {
+        MangaReaderDialog(
+            pages = mangaPages,
+            onPick = { mangaPicker.launch(arrayOf("image/*")) },
+            onClose = { mangaOpen = false },
+        )
+    }
+
+    if (aboutOpen) {
+        AboutDialog(onDismiss = { aboutOpen = false })
     }
 
     if (avatarOpen) {
