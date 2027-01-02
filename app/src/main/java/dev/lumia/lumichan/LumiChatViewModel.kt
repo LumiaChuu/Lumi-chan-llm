@@ -1472,6 +1472,16 @@ class LumiChatViewModel(application: Application) : AndroidViewModel(application
                 }
                 val normalized = effectiveConfig.normalized()
                 normalized.validate()
+
+                // Verify the exact provider/key/model tuple before replacing the saved profile.
+                // A syntactically valid key can still be revoked, expired, or belong to another
+                // provider. Never label a profile "verified" based only on local validation.
+                when (val verification = CloudConnectionTester.test(normalized)) {
+                    CloudConnectionTester.Result.Ok -> Unit
+                    is CloudConnectionTester.Result.Failed ->
+                        throw IllegalArgumentException("Verifikasi ${normalized.provider.displayName} gagal: ${verification.message}")
+                }
+
                 withContext(Dispatchers.IO) {
                     cloudApiKeyStore.save(normalized)
                     val readBack = cloudApiKeyStore.load(normalized.provider)
