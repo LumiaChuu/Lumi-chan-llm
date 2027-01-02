@@ -428,6 +428,8 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
     var personalityOpen by remember { mutableStateOf(false) }
     var discardHistoryConfirm by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
+    var mangaOpen by remember { mutableStateOf(false) }
+    var aboutOpen by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -718,6 +720,8 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
                     )
                     KawaiiChip("API", enabled = canInteract, onClick = { cloudApiOpen = true })
                     KawaiiChip("Avatar", enabled = !state.isGenerating, onClick = { avatarOpen = true })
+                    KawaiiChip("Manga", enabled = !state.isGenerating, onClick = { mangaOpen = true })
+                    KawaiiChip("About", enabled = true, onClick = { aboutOpen = true })
                     KawaiiChip(
                         "Kepribadian",
                         enabled = canInteract,
@@ -1267,6 +1271,14 @@ private fun LumiChatScreen(viewModel: LumiChatViewModel = viewModel()) {
             onDelete = viewModel::deleteCloudApiConfig,
             onDismiss = { cloudApiOpen = false },
         )
+    }
+
+    if (mangaOpen) {
+        MangaReaderDialog(onClose = { mangaOpen = false })
+    }
+
+    if (aboutOpen) {
+        AboutDialog(onDismiss = { aboutOpen = false })
     }
 
     if (avatarOpen) {
