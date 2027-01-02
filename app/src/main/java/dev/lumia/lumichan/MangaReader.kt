@@ -1,6 +1,7 @@
 package dev.lumia.lumichan
 
 import android.content.Intent
+import android.graphics.Color
 import android.webkit.SafeBrowsingResponse
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -45,6 +46,7 @@ internal fun MangaReaderDialog(onClose: () -> Unit) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var progress by remember { mutableIntStateOf(0) }
     var loadFailed by remember { mutableStateOf(false) }
+    var pageReady by remember { mutableStateOf(false) }
 
     BackHandler(enabled = webView?.canGoBack() == true) {
         webView?.goBack()
@@ -104,11 +106,24 @@ internal fun MangaReaderDialog(onClose: () -> Unit) {
                 }
 
                 if (loadFailed) {
-                    Text(
-                        "Halaman manga gagal dimuat. Periksa koneksi internet lalu tekan Muat ulang.",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Halaman manga tidak berhasil ditampilkan. Periksa koneksi atau WebView Android, lalu coba muat ulang.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = {
+                                loadFailed = false
+                                progress = 0
+                                webView?.clearCache(false)
+                                webView?.reload()
+                            }) { Text("Coba lagi") }
+                            TextButton(onClick = {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(LUMI_MANGA_URL)))
+                            }) { Text("Buka di browser") }
+                        }
+                    }
                 }
 
                 AndroidView(
@@ -121,7 +136,10 @@ internal fun MangaReaderDialog(onClose: () -> Unit) {
                             settings.loadsImagesAutomatically = true
                             settings.useWideViewPort = true
                             settings.loadWithOverviewMode = true
-                            settings.cacheMode = WebSettings.LOAD_DEFAULT
+                            // Avoid stale/empty cached documents after a web deployment.
+                            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                            settings.databaseEnabled = true
+                            setBackgroundColor(Color.WHITE)
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             settings.javaScriptCanOpenWindowsAutomatically = false
                             settings.setSupportMultipleWindows(false)
@@ -136,10 +154,31 @@ internal fun MangaReaderDialog(onClose: () -> Unit) {
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                                     loadFailed = false
+                                    pageReady = false
+                                    progress = 0
                                 }
 
                                 override fun onPageFinished(view: WebView, url: String?) {
                                     progress = 100
+                                    // A successful navigation can still leave an empty document in WebView.
+                                    view.evaluateJavascript("(document.body?.innerText || document.body?.textContent || '').trim().length.toString()") { value ->
+                                        pageReady = value != null && value != "null" && value.trim('"').toIntOrNull()?.let { it > 0 } == true
+                                        if (!pageReady) loadFailed = true
+                                    }
+                                }
+
+                                override fun onReceivedHttpError(
+                                    view: WebView,
+                                    request: WebResourceRequest,
+                                    errorResponse: android.webkit.WebResourceResponse,
+                                ) {
+                                    if (request.isForMainFrame) loadFailed = true
+                                }
+
+                                override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                                    loadFailed = true
+                                    webView = null
+                                    return true
                                 }
 
                                 override fun onReceivedError(
